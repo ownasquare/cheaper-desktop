@@ -1,0 +1,131 @@
+name: Release
+
+# Push a version tag to build installers for all three OSes, publish a GitHub
+# Release, and upload the installers to Cloudflare R2 (served at dl.cheaper.app).
+#   git tag v0.1.0 && git push origin v0.1.0
+# Manual runs build UNSIGNED installers as artifacts (no Release) - a safe dry run.
+#
+# Secrets: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID; optional signing/notarization.
+# Bundles the published `cheaperapp` npm package (a devDependency) as the CLI.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run: build UNSIGNED installers only (no Release)."
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-installers:
+    name: Build installers (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            script: "dist:mac"
+          - os: windows-latest
+            script: "dist:win"
+          - os: ubuntu-latest
+            script: "dist:linux"
+    runs-on: ${{ matrix.os }}
+    env:
+      HAS_AZURE_SIGNING: ${{ secrets.AZURE_CLIENT_ID != '' }}
+      HAS_API_KEY: ${{ secrets.APPLE_API_KEY_ID != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install rpm tooling (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        run: sudo apt-get update && sudo apt-get install -y rpm
+      - name: Install dependencies
+        run: npm install
+      - name: Install Trusted Signing CLI (Windows)
+        if: matrix.os == 'windows-latest' && env.HAS_AZURE_SIGNING == 'true'
+        run: cargo install trusted-signing-cli
+      - name: Prepare Apple API key (macOS notarization)
+        if: matrix.os == 'macos-latest' && env.HAS_API_KEY == 'true'
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          KEY="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s' "$APPLE_API_KEY_P8" > "$KEY"
+          echo "APPLE_API_KEY=$KEY" >> "$GITHUB_ENV"
+      - name: Build installers
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          TRUSTED_SIGNING_ENDPOINT: ${{ secrets.TRUSTED_SIGNING_ENDPOINT }}
+          TRUSTED_SIGNING_ACCOUNT: ${{ secrets.TRUSTED_SIGNING_ACCOUNT }}
+          TRUSTED_SIGNING_PROFILE: ${{ secrets.TRUSTED_SIGNING_PROFILE }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+        run: npm run ${{ matrix.script }}
+      - name: Upload installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            dist/*.dmg
+            dist/*.exe
+            dist/*.deb
+            dist/*.rpm
+            dist/*.AppImage
+
+  release:
+    name: GitHub Release + R2 upload
+    needs: build-installers
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      R2_BUCKET: cheaper-downloads
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Create GitHub Release and attach installers
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            --title "Cheaper ${GITHUB_REF_NAME}" \
+            --generate-notes \
+            artifacts/*
+      - name: Upload installers to R2 under stable keys
+        if: ${{ env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != '' }}
+        run: |
+          set -euo pipefail
+          put() {
+            local f
+            f=$(ls artifacts/$1 2>/dev/null | head -n1 || true)
+            if [ -z "$f" ]; then echo "::warning::no file for $1 -> $2"; return; fi
+            echo "Uploading $f -> r2://$R2_BUCKET/$2"
+            npx --yes wrangler@4 r2 object put "$R2_BUCKET/$2" --file "$f" --remote
+          }
+          put "*arm64.dmg"  "cheaper-macos-arm64.dmg"
+          put "*x64.dmg"    "cheaper-macos-x64.dmg"
+          put "*.exe"       "cheaper-windows-x64.exe"
+          put "*.deb"       "cheaper-linux-amd64.deb"
+          put "*.rpm"       "cheaper-linux-x86_64.rpm"

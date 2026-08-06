@@ -1,0 +1,169 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Cheaper</title>
+<style>
+:root{--bg:#0b0b0d;--card:#141417;--fg:#ececf0;--mut:#8a8a94;--amber:#ff8a34;--line:#26262c;--green:#5eead4;--red:#ff9db0}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);
+font:14px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;padding:18px}
+h1{font-size:16px;margin:0 0 2px}h2{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin:22px 0 8px}
+.sub{color:var(--mut);font-size:12px;margin-bottom:16px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px}
+.k{color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.05em}
+.v{font-size:22px;font-weight:650;margin-top:4px}.amber{color:var(--amber)}
+.row{display:flex;justify-content:space-between;font-size:12px;padding:5px 0;border-bottom:1px solid var(--line)}
+.pill{padding:1px 7px;border-radius:999px;font-size:11px}
+.haiku{background:#0e3b2e;color:#5eead4}.sonnet{background:#0e2a4d;color:#7cc0ff}.opus{background:#3b1020;color:#ff9db0}
+.off{color:var(--mut);text-align:center;margin-top:40px}
+.st{display:flex;justify-content:space-between;font-size:12.5px;padding:6px 0;border-bottom:1px solid var(--line)}
+.st:last-child{border-bottom:0}
+.dot{font-size:12px}.on{color:var(--green)}.no{color:var(--mut)}
+.btns{display:flex;gap:10px;margin-top:12px}
+button{flex:1;border:1px solid var(--line);background:#1c1c22;color:var(--fg);border-radius:9px;
+padding:9px 10px;font-size:13px;font-weight:600;cursor:pointer}
+button.primary{background:var(--amber);border-color:var(--amber);color:#161007}
+button:disabled{opacity:.5;cursor:default}
+button.danger{color:var(--red)}
+.log{white-space:pre-wrap;font:11.5px/1.45 ui-monospace,Menlo,Consolas,monospace;color:var(--mut);
+margin-top:10px;max-height:140px;overflow:auto}
+.note{color:var(--mut);font-size:11px;margin-top:8px}
+</style></head>
+<body>
+<h1>Cheaper <span class="amber">— adaptive model routing</span></h1>
+<div class="sub">Triage cheap, escalate only when it counts.</div>
+
+<h2>Setup</h2>
+<div class="card">
+  <div id="status"><div class="no">Checking what's installed…</div></div>
+  <div class="btns">
+    <button id="install" class="primary">Install everything</button>
+    <button id="uninstall" class="danger">Uninstall</button>
+  </div>
+  <div id="log" class="log"></div>
+  <div class="note">"Install everything" adds the <b>cheaper</b> CLI, the routing plugin
+    (skill + 3 tiered agents + hook), and the gateway. Restart open Claude sessions to
+    pick it up. Uninstall removes all of that; to remove this app itself, use your OS
+    (drag to Trash / Add&nbsp;or&nbsp;Remove&nbsp;Programs / your package manager).</div>
+</div>
+
+<h2>Gateway monitor</h2>
+<div class="btns" style="margin-bottom:10px">
+  <button id="gw-start">Start gateway</button>
+  <button id="gw-stop">Stop gateway</button>
+</div>
+<div id="app"><div class="off">Connecting to the gateway…</div></div>
+
+<h2>Savings peek</h2>
+<div class="card">
+  <div class="note" style="margin:0 0 10px">Estimate what adaptive routing would have saved on your
+    <b>existing</b> chat logs (.claude, .codex, …). 100% local — nothing is sent anywhere.</div>
+  <div class="btns">
+    <select id="peek-days" style="flex:0 0 130px">
+      <option value="0">All history</option>
+      <option value="7">Last 7 days</option>
+      <option value="30" selected>Last 30 days</option>
+      <option value="90">Last 90 days</option>
+    </select>
+    <button id="peek-run" class="primary">Run peek</button>
+  </div>
+  <div id="peek-out"><div class="off" style="margin-top:16px">Scan your history to see what routing would have saved.</div></div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let PORT = 8787;
+
+const LABELS = { cli:'CLI (cheaper command)', plugin:'Plugin (skill + agents + hook)', gateway:'Gateway', skill:'Skill', agents:'Agents', hook:'Hook' };
+function renderStatus(s){
+  if(!s || s.error){ $('status').innerHTML = '<div class="no">Status unavailable'+(s&&s.error?': '+s.error:'')+'</div>'; return; }
+  const keys = ['cli','plugin','gateway'];
+  $('status').innerHTML = keys.map(k=>`<div class="st"><span>${LABELS[k]}</span>
+    <span class="dot ${s[k]?'on':'no'}">${s[k]?'✔ installed':'— not installed'}</span></div>`).join('')
+    + `<div class="st"><span>Gateway running</span><span class="dot ${s.gatewayRunning?'on':'no'}">${s.gatewayRunning?'✔ running':'— stopped'}</span></div>`;
+}
+async function refresh(){
+  if(!window.cheaper){ $('status').innerHTML='<div class="no">Open this from the Cheaper app to install or uninstall.</div>'; return; }
+  try{ renderStatus(await window.cheaper.status()); }catch(e){ $('status').innerHTML='<div class="no">'+e+'</div>'; }
+}
+
+async function withBusy(btn, fn){
+  const all=[$('install'),$('uninstall')]; all.forEach(b=>b.disabled=true);
+  const old=btn.textContent; btn.textContent='Working…';
+  try{ const r=await fn(); $('log').textContent=(r&&r.out?r.out:'').trim(); }
+  catch(e){ $('log').textContent=String(e); }
+  finally{ btn.textContent=old; all.forEach(b=>b.disabled=false); await refresh(); }
+}
+$('install').onclick = ()=>withBusy($('install'), ()=>window.cheaper.installAll());
+$('uninstall').onclick = ()=>withBusy($('uninstall'), ()=>window.cheaper.uninstallAll());
+$('gw-start').onclick = async()=>{ await window.cheaper.startGateway(); refresh(); };
+$('gw-stop').onclick  = async()=>{ await window.cheaper.stopGateway(); refresh(); };
+if(window.cheaper && window.cheaper.onChanged) window.cheaper.onChanged(refresh);
+
+// --- savings peek ---
+const esc = (s)=>String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money = (n)=>{ n=+n||0; const v=Math.abs(n)>=100?Math.round(n):Math.round(n*100)/100;
+  return '$'+v.toLocaleString('en-US',{minimumFractionDigits:Math.abs(n)>=100?0:2,maximumFractionDigits:2}); };
+const sdot = (st)=> st==='supported'?'<span style="color:var(--green)">●</span>'
+  : st==='experimental'?'<span style="color:var(--amber)">◐</span>':'<span style="color:var(--mut)">○</span>';
+function renderPeek(r){
+  if(!r || r.error){ $('peek-out').innerHTML='<div class="off">'+esc(r&&r.error||'no result')+'</div>'; return; }
+  const T=r.totals||{}, pct=Math.round(T.savedPct||0);
+  const hs=(r.harnesses||[]).filter(h=>h.calls||h.note||h.error);
+  const ex=[]; (r.harnesses||[]).forEach(h=>(h.examples||[]).forEach(e=>ex.push(e)));
+  ex.sort((a,b)=>b.saved-a.saved);
+  $('peek-out').innerHTML = `
+    <div class="grid" style="margin-top:12px">
+      <div class="card"><div class="k">Could have saved</div><div class="v amber">${money(T.dollarsSaved)}</div>
+        <div class="k" style="margin-top:2px">${pct}% off · ${T.downgradable||0}/${T.calls||0} calls</div></div>
+      <div class="card"><div class="k">From you / sub-agents</div><div class="v">${(T.bySource||{}).user||0} / ${(T.bySource||{}).subagent||0}</div>
+        ${T.annualizedSaved!=null?`<div class="k" style="margin-top:2px">~${money(T.annualizedSaved)}/yr</div>`:''}</div>
+    </div>
+    <div class="card" style="margin-top:2px">
+      ${hs.map(h=>`<div class="row"><span>${sdot(h.status)} ${esc(h.label)}</span>
+        <span style="color:var(--mut)">${h.calls?`${h.downgradable||0}/${h.calls} · ${money(h.dollarsSaved)}`:esc(h.note||h.error||'—')}</span></div>`).join('')}
+    </div>
+    ${ex.length?`<div class="card" style="margin-top:2px"><div class="k" style="margin-bottom:6px">Biggest opportunities</div>
+      ${ex.slice(0,5).map(e=>`<div class="row" style="font-size:11.5px">
+        <span class="pill ${esc(e.to)}">${esc(e.from)}→${esc(e.to)}</span>
+        <span style="flex:1;margin:0 8px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(e.text)}</span>
+        <span class="amber">${money(e.saved)}</span></div>`).join('')}</div>`:''}
+    <div class="note">Illustrative list prices; ratios drive the estimate. Install + run the gateway to measure the real thing.</div>`;
+}
+async function runPeek(){
+  $('peek-run').disabled=true; const old=$('peek-run').textContent; $('peek-run').textContent='Scanning…';
+  $('peek-out').innerHTML='<div class="off" style="margin-top:16px">Scanning your history…</div>';
+  try{ renderPeek(await window.cheaper.peek({ sinceDays:+$('peek-days').value||0, limit:5 })); }
+  catch(e){ $('peek-out').innerHTML='<div class="off">'+esc(String(e))+'</div>'; }
+  finally{ $('peek-run').disabled=false; $('peek-run').textContent=old; }
+}
+$('peek-run').onclick = runPeek;
+
+async function tick(){
+  try{
+    const m = await (await fetch(`http://localhost:${PORT}/metrics`)).json();
+    const t = m.by_tier||{}; const n=k=>(t[k]&&t[k].count)||0;
+    $('app').innerHTML = `
+      <div class="grid">
+        <div class="card"><div class="k">Total routed</div><div class="v">${m.total}</div></div>
+        <div class="card"><div class="k">Downgrade rate</div><div class="v amber">${m.downgrade_rate}%</div></div>
+        <div class="card"><div class="k">Est. savings</div><div class="v amber">${m.est_savings_pct}%</div></div>
+        <div class="card"><div class="k">H / S / O</div><div class="v">${n('haiku')} / ${n('sonnet')} / ${n('opus')}</div></div>
+      </div>
+      <div class="card"><div class="k" style="margin-bottom:6px">Recent</div>
+        ${(m.recent||[]).slice(0,8).map(r=>`<div class="row">
+          <span class="pill ${r.tier}">${r.tier}</span>
+          <span style="color:var(--mut);flex:1;margin:0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${r.reason||''}</span>
+          <span style="color:var(--mut)">${new Date(r.ts*1000).toLocaleTimeString()}</span>
+        </div>`).join('')||'<div class="off">No traffic yet.</div>'}
+      </div>`;
+  }catch(e){
+    $('app').innerHTML = '<div class="off">Gateway not running.<br>Start it above or from the menu bar.</div>';
+  }
+}
+
+(async function init(){
+  try{ if(window.cheaper) PORT = await window.cheaper.port(); }catch(e){}
+  await refresh();
+  tick(); setInterval(tick, 3000);
+})();
+</script>
+</body></html>

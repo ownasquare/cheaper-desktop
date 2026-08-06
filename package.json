@@ -1,0 +1,82 @@
+{
+  "name": "cheaper-desktop",
+  "version": "0.1.0",
+  "description": "Cheaper \u2014 menu-bar app: start/stop the routing gateway and watch live savings.",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder",
+    "dist:mac": "electron-builder --mac",
+    "dist:win": "electron-builder --win",
+    "dist:linux": "electron-builder --linux"
+  },
+  "devDependencies": {
+    "@electron/notarize": "^2.5.0",
+    "electron": "^31.0.0",
+    "electron-builder": "^24.13.3",
+    "cheaperapp": "^0.1.0"
+  },
+  "build": {
+    "appId": "com.beladed.cheaper",
+    "productName": "Cheaper",
+    "afterSign": "buildResources/notarize.js",
+    "directories": {
+      "buildResources": "buildResources"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**",
+      "assets/**"
+    ],
+    "extraResources": [
+      {
+        "from": "node_modules/cheaperapp",
+        "to": "cli"
+      }
+    ],
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "category": "public.app-category.developer-tools",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "buildResources/entitlements.mac.plist",
+      "entitlementsInherit": "buildResources/entitlements.mac.inherit.plist"
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "artifactName": "Cheaper-Setup-${version}.${ext}",
+      "sign": "buildResources/sign.js"
+    },
+    "appx": {
+      "//": "Microsoft Store submission \u2014 enabled later; direct .exe (nsis) ships now.",
+      "identityName": "OwnaSquare.Cheaper",
+      "publisher": "CN=Own a Square",
+      "publisherDisplayName": "Own a Square",
+      "applicationId": "Cheaper"
+    },
+    "dmg": {
+      "artifactName": "Cheaper-${version}-${arch}.${ext}"
+    },
+    "linux": {
+      "target": [
+        "deb",
+        "rpm",
+        "AppImage"
+      ],
+      "category": "Development",
+      "maintainer": "Own a Square <beladed.inc@gmail.com>",
+      "artifactName": "Cheaper-${version}-${arch}.${ext}"
+    }
+  }
+}
