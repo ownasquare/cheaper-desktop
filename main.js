@@ -7,6 +7,7 @@ const { app, Tray, Menu, BrowserWindow, nativeImage, shell, ipcMain, dialog } = 
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
+const http = require('http');
 const { spawn, spawnSync } = require('child_process');
 
 const PORT = process.env.CHEAPER_PORT || '8787';
@@ -111,15 +112,77 @@ function stopGateway() {
   notifyChanged();
 }
 
+// Poll http://localhost:<PORT>/healthz until it answers ok, or give up after
+// timeoutMs. Used to gate the window's loadURL(dashboard) so we never race
+// uvicorn's startup (which itself waits behind the first-run pip install).
+function waitForGateway(timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  return new Promise((resolve) => {
+    const attempt = () => {
+      const req = http.get({ host: 'localhost', port: PORT, path: '/healthz', timeout: 2000 }, (res) => {
+        res.resume(); // drain
+        if (res.statusCode && res.statusCode < 500) { resolve(true); return; }
+        retry();
+      });
+      req.on('error', retry);
+      req.on('timeout', () => { req.destroy(); retry(); });
+    };
+    const retry = () => {
+      if (Date.now() >= deadline) { resolve(false); return; }
+      setTimeout(attempt, 400);
+    };
+    attempt();
+  });
+}
+
 // --- window ----------------------------------------------------------------
+
+const SPLASH_HTML = `data:text/html,${encodeURIComponent(`<!doctype html><html><head><meta charset="utf-8">
+<style>html,body{margin:0;height:100%;background:#0b0b0d;color:#ececf0;
+font:14px -apple-system,Segoe UI,Roboto,sans-serif;display:flex;align-items:center;justify-content:center}
+.dot{width:8px;height:8px;border-radius:50%;background:#ff8a34;display:inline-block;margin-right:8px;
+animation:pulse 1.2s ease-in-out infinite}@keyframes pulse{0%,100%{opacity:.3}50%{opacity:1}}</style>
+</head><body><div><span class="dot"></span>Starting Cheaper…</div></body></html>`)}`;
+
+function errorPageHtml(msg) {
+  return `data:text/html,${encodeURIComponent(`<!doctype html><html><head><meta charset="utf-8">
+<style>html,body{margin:0;height:100%;background:#0b0b0d;color:#ececf0;
+font:14px -apple-system,Segoe UI,Roboto,sans-serif;display:flex;align-items:center;justify-content:center}
+.card{text-align:center;max-width:320px}.mut{color:#8a8a94;font-size:12px;margin-top:6px}
+button{margin-top:14px;border:1px solid #26262c;background:#1c1c22;color:#ececf0;border-radius:9px;
+padding:9px 14px;font-size:13px;font-weight:600;cursor:pointer}
+</style></head><body><div class="card"><div>Cheaper couldn't reach the gateway</div>
+<div class="mut">${msg}</div><button onclick="location.href='cheaper-retry://retry'">Retry</button></div></body></html>`)}`;
+}
+
+// Load the dashboard once the gateway answers healthy; fall back to an inline
+// error page (with a retry link) if it never comes up in time.
+async function loadDashboard() {
+  const ok = await waitForGateway();
+  if (!win || win.isDestroyed()) return;
+  if (ok) {
+    win.loadURL(`http://localhost:${PORT}/dashboard`);
+  } else {
+    win.loadURL(errorPageHtml('The routing gateway did not respond in time.'));
+  }
+}
 
 function showWindow() {
   if (win && !win.isDestroyed()) { win.show(); win.focus(); return; }
   win = new BrowserWindow({
-    width: 480, height: 720, resizable: true, title: 'Cheaper',
+    width: 940, height: 760, resizable: true, title: 'Cheaper',
     webPreferences: { contextIsolation: true, preload: path.join(__dirname, 'preload.js') },
   });
-  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  // Splash first so the window is never blank while the gateway (and, on first
+  // run, its pip install) comes up.
+  win.loadURL(SPLASH_HTML);
+  // The error page's Retry button "navigates" to a fake scheme; intercept it
+  // (there's no handler registered for it, so the real navigation must never
+  // proceed) and re-run the health-gated load instead.
+  win.webContents.on('will-navigate', (e, url) => {
+    if (url.startsWith('cheaper-retry://')) { e.preventDefault(); loadDashboard(); }
+  });
+  loadDashboard();
   win.on('closed', () => (win = null));
 }
 
@@ -177,6 +240,23 @@ ipcMain.handle('open:external', (_e, url) => {
 
 // --- lifecycle -------------------------------------------------------------
 
+// Refresh ~/.cheaper/peek.json so the gateway-served /dashboard (which fetches
+// /peek server-side) has current savings data. The remotely-loaded dashboard
+// page can't reach the preload bridge's peek:scan IPC, so the MAIN process
+// runs the same in-process scan the IPC handler above uses (same CLI-path
+// resolution: path.join(CLI, 'src', 'peek'), where CLI = cliDir()) and writes
+// the result to disk for the gateway to read.
+function refreshPeek() {
+  try {
+    const dir = path.join(CLI, 'src', 'peek');
+    delete require.cache[require.resolve(path.join(dir, 'scan.js'))];
+    const report = require(dir).scan({});
+    const outDir = path.join(os.homedir(), '.cheaper');
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(path.join(outDir, 'peek.json'), JSON.stringify(report));
+  } catch { /* never let a peek failure crash or interrupt the app */ }
+}
+
 app.whenReady().then(() => {
   fixPath();
   const iconPath = path.join(__dirname, 'assets', 'trayTemplate.png');
@@ -185,7 +265,10 @@ app.whenReady().then(() => {
   tray.setToolTip('Cheaper — adaptive model routing');
   tray.on('click', showWindow);
   refreshMenu();
+  startGateway();
   showWindow();
+  refreshPeek();
+  setInterval(refreshPeek, 180000);
   if (process.platform === 'darwin' && app.dock) app.dock.hide();
 });
 

@@ -21,3 +21,23 @@ Release, and uploads to Cloudflare R2 (dl.cheaper.app) via `.github/workflows/re
 
 > **Local dev before `cheaperapp` is on npm:** `cd ../cheaper-app/cli && npm link`,
 > then `npm link cheaperapp` here.
+
+## macOS: running the dev app
+
+Electron ships an ad-hoc-signed binary whose notarization Apple periodically
+**revokes**, so recent macOS (15+/26) Gatekeeper can flag `npm start` as malware and
+move `Electron.app` to the Trash. This repo self-heals: a `postinstall` hook
+(`scripts/fix-electron-signature.js`) re-signs the dev Electron binary with a fresh
+ad-hoc signature after every `npm install`, which clears the revoked notarization.
+
+If it's ever still blocked (e.g. you installed with `--ignore-scripts`), run:
+
+```bash
+npm run fix-electron
+# or directly:
+codesign --force --deep --sign - node_modules/electron/dist/Electron.app
+```
+
+This affects local development only — distributable installers are signed +
+notarized by the release workflow (see `SIGNING.md`). Bumping Electron to a current
+release also reduces future revocations.

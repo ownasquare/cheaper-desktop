@@ -8,7 +8,9 @@
     "dist": "electron-builder",
     "dist:mac": "electron-builder --mac",
     "dist:win": "electron-builder --win",
-    "dist:linux": "electron-builder --linux"
+    "dist:linux": "electron-builder --linux",
+    "postinstall": "node scripts/fix-electron-signature.js",
+    "fix-electron": "node scripts/fix-electron-signature.js"
   },
   "devDependencies": {
     "@electron/notarize": "^2.5.0",
