@@ -16,7 +16,7 @@
     "@electron/notarize": "^2.5.0",
     "electron": "^31.0.0",
     "electron-builder": "^24.13.3",
-    "cheaperapp": "^0.1.0"
+    "cheaper": "^0.1.0"
   },
   "build": {
     "appId": "com.beladed.cheaper",
@@ -33,7 +33,7 @@
     ],
     "extraResources": [
       {
-        "from": "node_modules/cheaperapp",
+        "from": "node_modules/cheaper",
         "to": "cli"
       }
     ],
@@ -61,7 +61,6 @@
       "sign": "buildResources/sign.js"
     },
     "appx": {
-      "//": "Microsoft Store submission \u2014 enabled later; direct .exe (nsis) ships now.",
       "identityName": "OwnaSquare.Cheaper",
       "publisher": "CN=Own a Square",
       "publisherDisplayName": "Own a Square",
@@ -80,5 +79,6 @@
       "maintainer": "Own a Square <beladed.inc@gmail.com>",
       "artifactName": "Cheaper-${version}-${arch}.${ext}"
     }
-  }
+  },
+  "author": "Own a Square"
 }

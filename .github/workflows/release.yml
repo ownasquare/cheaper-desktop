@@ -6,7 +6,7 @@ name: Release
 # Manual runs build UNSIGNED installers as artifacts (no Release) - a safe dry run.
 #
 # Secrets: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID; optional signing/notarization.
-# Bundles the published `cheaperapp` npm package (a devDependency) as the CLI.
+# Bundles the published `cheaper` npm package (a devDependency) as the CLI.
 
 on:
   push:

@@ -29,12 +29,12 @@ function fixPath() {
 }
 
 // Resolve the bundled CLI. Packaged: <resources>/cli (electron-builder copies the
-// installed `cheaperapp` package there). Dev: the installed node_modules/cheaperapp.
+// installed `cheaper` package there). Dev: the installed node_modules/cheaper.
 function cliDir() {
   const packaged = path.join(process.resourcesPath || '', 'cli');
   if (fs.existsSync(path.join(packaged, 'bin', 'cheaper.js'))) return packaged;
-  try { return path.dirname(require.resolve('cheaperapp/package.json')); }
-  catch { return path.join(__dirname, 'node_modules', 'cheaperapp'); }
+  try { return path.dirname(require.resolve('cheaper/package.json')); }
+  catch { return path.join(__dirname, 'node_modules', 'cheaper'); }
 }
 const CLI = cliDir();
 
