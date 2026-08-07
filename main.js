@@ -173,6 +173,13 @@ function showWindow() {
     width: 940, height: 760, resizable: true, title: 'Cheaper',
     webPreferences: { contextIsolation: true, preload: path.join(__dirname, 'preload.js') },
   });
+  // External links in the dashboard (GitHub, Sponsor, the /love page) must open in
+  // the user's real browser, not a bare Electron window. Deny the in-app open and
+  // hand http(s) URLs to the OS browser.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
   // Splash first so the window is never blank while the gateway (and, on first
   // run, its pip install) comes up.
   win.loadURL(SPLASH_HTML);
