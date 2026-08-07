@@ -46,9 +46,11 @@ jobs:
         run: cargo install trusted-signing-cli
       - name: Build installer
         env:
+          # Unsigned by default. WIN_CSC_LINK/WIN_CSC_KEY_PASSWORD are intentionally
+          # NOT set: an empty WIN_CSC_LINK makes electron-builder try to resolve ""
+          # as a cert path and fail. Windows signing is done by buildResources/sign.js
+          # via Azure Trusted Signing (the TRUSTED_SIGNING_*/AZURE_* vars below).
           CSC_IDENTITY_AUTO_DISCOVERY: false
-          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
-          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
           TRUSTED_SIGNING_ENDPOINT: ${{ secrets.TRUSTED_SIGNING_ENDPOINT }}
           TRUSTED_SIGNING_ACCOUNT: ${{ secrets.TRUSTED_SIGNING_ACCOUNT }}
           TRUSTED_SIGNING_PROFILE: ${{ secrets.TRUSTED_SIGNING_PROFILE }}
