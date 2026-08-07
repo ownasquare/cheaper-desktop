@@ -1,12 +1,17 @@
 name: Release
 
-# Windows-only CI release. macOS runners bill 10x, so — to keep releases cheap —
-# macOS + Linux installers are built locally and pushed to Cloudflare R2 out-of-band,
-# and CI only builds the one target that can't be produced on a Mac: the Windows .exe.
-# Push a version tag to build it, publish a GitHub Release, and upload it to R2 (dl.cheaper.app).
+# 3-OS matrix release. macOS, Windows, and Linux installers are all built on
+# GitHub-hosted runners (per SIGNING.md) and, on a version-tag push, published
+# as a GitHub Release. Only the Windows .exe is additionally pushed to
+# Cloudflare R2 (dl.cheaper.app) here; mac/linux artifacts are still attached to
+# the GitHub Release for direct download.
 #   git tag v0.1.0 && git push origin v0.1.0
 #
-# Secrets: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID; optional Windows signing (Azure Trusted Signing).
+# Secrets: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID (R2 upload, optional);
+# optional Windows signing (Azure Trusted Signing) and optional mac
+# signing/notarization (Apple Developer ID + notarytool credentials). Every
+# signing secret is optional — its absence produces an unsigned artifact
+# instead of failing the build.
 # Bundles the published `cheaper` npm package (a devDependency) as the CLI.
 
 on:
@@ -31,6 +36,10 @@ jobs:
         include:
           - os: windows-latest
             script: "dist:win"
+          - os: macos-latest
+            script: "dist:mac"
+          - os: ubuntu-latest
+            script: "dist:linux"
     runs-on: ${{ matrix.os }}
     env:
       HAS_AZURE_SIGNING: ${{ secrets.AZURE_CLIENT_ID != '' }}
@@ -42,9 +51,10 @@ jobs:
       - name: Install dependencies
         run: npm install
       - name: Install Trusted Signing CLI (Windows)
-        if: env.HAS_AZURE_SIGNING == 'true'
+        if: matrix.os == 'windows-latest' && env.HAS_AZURE_SIGNING == 'true'
         run: cargo install trusted-signing-cli
-      - name: Build installer
+      - name: Build installer (Windows)
+        if: matrix.os == 'windows-latest'
         env:
           # Unsigned by default. WIN_CSC_LINK/WIN_CSC_KEY_PASSWORD are intentionally
           # NOT set: an empty WIN_CSC_LINK makes electron-builder try to resolve ""
@@ -58,6 +68,37 @@ jobs:
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
         run: npm run ${{ matrix.script }}
+      - name: Write Apple API key (macOS, only if provided)
+        if: matrix.os == 'macos-latest' && secrets.APPLE_API_KEY_P8 != ''
+        run: |
+          echo "${APPLE_API_KEY_P8}" > "${RUNNER_TEMP}/AuthKey.p8"
+          echo "APPLE_API_KEY=${RUNNER_TEMP}/AuthKey.p8" >> "$GITHUB_ENV"
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+      - name: Build installer (macOS)
+        if: matrix.os == 'macos-latest'
+        env:
+          # Signing/notarization secrets are typically absent in CI. Force
+          # electron-builder to skip auto-discovering a local Keychain identity
+          # (there isn't one on a fresh runner) and never attempt to publish, so
+          # an unsigned local build still succeeds instead of failing the job.
+          # dist:mac already passes --publish never (package.json script).
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          # App Store Connect API key path (APPLE_API_KEY itself is set as a step
+          # output above, only when APPLE_API_KEY_P8 is present).
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          # Apple-ID + app-specific-password fallback, used only if the API key
+          # trio above isn't set (see buildResources/notarize.js).
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: npm run ${{ matrix.script }}
+      - name: Build installer (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        run: npm run ${{ matrix.script }}
       - name: Upload installer artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -65,6 +106,10 @@ jobs:
           if-no-files-found: error
           path: |
             dist/*.exe
+            dist/*.dmg
+            dist/*.deb
+            dist/*.rpm
+            dist/*.AppImage
 
   release:
     name: GitHub Release + R2 upload
@@ -100,4 +145,4 @@ jobs:
             echo "Uploading $f -> r2://$R2_BUCKET/$2"
             npx --yes wrangler@4 r2 object put "$R2_BUCKET/$2" --file "$f" --remote
           }
-          put "*.exe"       "cheaper-windows-x64.exe"
+          put "*.exe" "cheaper-windows-x64.exe"

@@ -9,6 +9,9 @@ contextBridge.exposeInMainWorld('cheaper', {
   startGateway: () => ipcRenderer.invoke('cheaper:gateway-start'),
   stopGateway: () => ipcRenderer.invoke('cheaper:gateway-stop'),
   port: () => ipcRenderer.invoke('cheaper:port'),
+  // Local dashboard-auth token (~/.cheaper/dash.token). Needed for the
+  // renderer's own fetch() calls to gated gateway routes like /metrics.
+  token: () => ipcRenderer.invoke('cheaper:token'),
   // Local, read-only savings estimate over existing harness chat logs.
   peek: (opts) => ipcRenderer.invoke('peek:scan', opts || {}),
   openExternal: (url) => ipcRenderer.invoke('open:external', url),

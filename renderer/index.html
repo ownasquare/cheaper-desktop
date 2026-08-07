@@ -71,6 +71,7 @@ margin-top:10px;max-height:140px;overflow:auto}
 <script>
 const $ = (id) => document.getElementById(id);
 let PORT = 8787;
+let TOKEN = '';
 
 const LABELS = { cli:'CLI (cheaper command)', plugin:'Plugin (skill + agents + hook)', gateway:'Gateway', skill:'Skill', agents:'Agents', hook:'Hook' };
 function renderStatus(s){
@@ -139,7 +140,12 @@ $('peek-run').onclick = runPeek;
 
 async function tick(){
   try{
-    const m = await (await fetch(`http://localhost:${PORT}/metrics`)).json();
+    // /metrics is a token-gated gateway route; the token may be minted after this
+    // page first loaded, so fetch it fresh rather than caching it at init time.
+    if(window.cheaper && window.cheaper.token){ try{ TOKEN = await window.cheaper.token() || ''; }catch(e){} }
+    const m = await (await fetch(`http://localhost:${PORT}/metrics`, {
+      headers: TOKEN ? { 'x-cheaper-token': TOKEN } : {},
+    })).json();
     const t = m.by_tier||{}; const n=k=>(t[k]&&t[k].count)||0;
     $('app').innerHTML = `
       <div class="grid">

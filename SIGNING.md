@@ -3,10 +3,17 @@
 Two separate problems — don't conflate them:
 
 1. **Producing** the cross-OS binaries needs no certs and no local Mac/Windows/Linux
-   machines. The GitHub Actions matrix (`.github/workflows/release.yml`) builds `.dmg`
-   (arm64+x64), `.exe` (NSIS), `.deb`/`.rpm`/`.AppImage` on `macos-latest` /
-   `windows-latest` / `ubuntu-latest` when you push a `v<version>` tag. Unsigned
-   artifacts build today with zero secrets.
+   machines. The GitHub Actions matrix (`.github/workflows/release.yml`) has one
+   `build-installers` job per OS and builds `.dmg` (arm64+x64) on `macos-latest`, `.exe`
+   (NSIS) on `windows-latest`, and `.deb`/`.rpm`/`.AppImage` on `ubuntu-latest` when you
+   push a `v<version>` tag. Unsigned artifacts build today with zero secrets — every
+   signing env var is optional and no-ops (or, on mac, is disabled outright via
+   `CSC_IDENTITY_AUTO_DISCOVERY: false` + `--publish never`) when its secrets are absent,
+   so a runner with no certs still produces a working local build instead of failing the
+   job. All three OS's artifacts are attached to the GitHub Release; only the Windows
+   `.exe` is additionally pushed to Cloudflare R2 (`dl.cheaper.app`) by the workflow —
+   mac/linux artifacts are downloaded from the Release page (or built+pushed locally, see
+   below) until R2 upload is wired for them too.
 2. **Signing / notarizing** needs **certificates tied to your identity/org**. Those cost
    money and require identity verification, so they can't be generated in a sandbox or by
    an agent — you obtain them once and drop them in as GitHub **repository secrets**. The

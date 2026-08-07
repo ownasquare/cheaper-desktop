@@ -15,6 +15,64 @@ let tray = null;
 let win = null;
 let gateway = null;
 
+// A second `cheaper://` click (or a second app launch) must not spawn a second
+// gateway trying to bind the same port. Ask for the single-instance lock before
+// anything else; if we don't get it, another instance already owns it — quit and
+// let the 'second-instance' handler on the FIRST instance take the deep link.
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  // Windows/Linux: a `cheaper://` link launches a brand-new process, which
+  // immediately loses the lock race above and forwards its argv here instead.
+  app.on('second-instance', (_e, argv) => {
+    const link = argv.find((a) => a && a.startsWith('cheaper://'));
+    if (link) handleDeepLink(link);
+    showWindow();
+  });
+}
+
+// macOS: a `cheaper://` link fires 'open-url' on the app instance, and on a cold
+// start it can fire BEFORE app.whenReady() resolves — so this must be registered
+// at module scope, not inside the whenReady() callback below, or the very first
+// click after install is silently dropped.
+app.on('open-url', (e, url) => {
+  e.preventDefault();
+  handleDeepLink(url);
+});
+
+// Cold start (any platform): the OS may launch us with the link as an argv entry
+// instead of (or in addition to) the events above.
+const coldStartLink = process.argv.find((a) => a && a.startsWith('cheaper://'));
+
+// A deep link that arrives before the dashboard has finished loading (window not
+// yet created, or still on the gateway health-gate) is queued here and replayed
+// once loadDashboard() resolves. This is the main cold-start failure mode: a link
+// clicked while the app is closed must still land on the right tab.
+let pendingDeepLink = null;
+// True once loadDashboard() has actually landed the window on the live
+// gateway-served /dashboard page (not the splash screen, not the error page).
+let dashboardReady = false;
+const DEEP_LINK_TABS = ['dashboard', 'reports', 'logs', 'monitor'];
+
+// Parse + allowlist a `cheaper://<tab>` URL and route it via the dashboard's own
+// hash router. Never interpolate anything but the allowlisted tab name into
+// executeJavaScript -- anything not in DEEP_LINK_TABS is silently ignored.
+function handleDeepLink(url) {
+  if (!url) return;
+  let tab;
+  try { tab = new URL(url).hostname; } catch { return; }
+  if (!DEEP_LINK_TABS.includes(tab)) return;
+  showWindow();
+  if (!dashboardReady) {
+    // Window/gateway not ready yet (cold start) — queue it, loadDashboard()
+    // will replay it the moment the dashboard finishes loading.
+    pendingDeepLink = tab;
+    return;
+  }
+  win.webContents.executeJavaScript("location.hash = '#" + tab + "'").catch(() => {});
+}
+
 // GUI apps launched from Finder/Explorer inherit a minimal PATH, so `claude`,
 // `node`, and `python3` may be invisible. Prepend the usual locations before we
 // shell out to any of them. (The plugin install still works without `claude` via
@@ -135,6 +193,28 @@ function waitForGateway(timeoutMs = 15000) {
   });
 }
 
+// --- token-gated URLs --------------------------------------------------------
+
+// The gateway mints a 64-hex-char secret at ~/.cheaper/dash.token (mode 0600) and
+// requires it on every /dashboard, /metrics, /peek, /logs, /report, and /api/**
+// route (as ?token=... or the x-cheaper-token header). /healthz needs none.
+// Read fresh every call: the token may be minted by the gateway AFTER we've
+// already launched it (first-run pip install can outlast our own startup).
+function dashToken() {
+  try { return fs.readFileSync(path.join(os.homedir(), '.cheaper', 'dash.token'), 'utf8').trim(); }
+  catch { return ''; }
+}
+function dashUrl(tab) {
+  const t = dashToken();
+  return `http://localhost:${PORT}/dashboard` + (t ? `?token=${encodeURIComponent(t)}` : '') + (tab ? `#${tab}` : '');
+}
+// Same token-append rule for the other gated routes (/report, /metrics, /logs,
+// /peek, /api/**). /healthz is the only route that must stay unauthenticated.
+function tokenUrl(routePath) {
+  const t = dashToken();
+  return `http://localhost:${PORT}${routePath}` + (t ? `?token=${encodeURIComponent(t)}` : '');
+}
+
 // --- window ----------------------------------------------------------------
 
 const SPLASH_HTML = `data:text/html,${encodeURIComponent(`<!doctype html><html><head><meta charset="utf-8">
@@ -158,10 +238,17 @@ padding:9px 14px;font-size:13px;font-weight:600;cursor:pointer}
 // Load the dashboard once the gateway answers healthy; fall back to an inline
 // error page (with a retry link) if it never comes up in time.
 async function loadDashboard() {
+  dashboardReady = false;
   const ok = await waitForGateway();
   if (!win || win.isDestroyed()) return;
   if (ok) {
-    win.loadURL(`http://localhost:${PORT}/dashboard`);
+    const tab = pendingDeepLink;
+    pendingDeepLink = null;
+    win.loadURL(dashUrl(tab));
+    dashboardReady = true;
+    // A deep link that arrived while we were mid-load (waitForGateway can take
+    // several seconds on a cold gateway) is already baked into the URL above via
+    // the hash, so no separate executeJavaScript replay is needed here.
   } else {
     win.loadURL(errorPageHtml('The routing gateway did not respond in time.'));
   }
@@ -190,7 +277,7 @@ function showWindow() {
     if (url.startsWith('cheaper-retry://')) { e.preventDefault(); loadDashboard(); }
   });
   loadDashboard();
-  win.on('closed', () => (win = null));
+  win.on('closed', () => { win = null; dashboardReady = false; });
 }
 
 function refreshMenu() {
@@ -203,13 +290,88 @@ function refreshMenu() {
     { label: 'Uninstall everything…', click: () => doUninstall() },
     { type: 'separator' },
     { label: gateway ? 'Stop gateway' : 'Start gateway', click: () => (gateway ? stopGateway() : startGateway()) },
-    { label: 'Open dashboard in browser', click: () => shell.openExternal(`http://localhost:${PORT}/dashboard`) },
+    { label: 'Open dashboard in browser', click: () => shell.openExternal(dashUrl()) },
+    // Dogfood the same deep-link path a `cheaper://logs` / `cheaper://reports`
+    // click would take, so the routing/allowlist/token logic only exists once.
+    { label: 'View logs…', click: () => handleDeepLink('cheaper://logs') },
+    { label: 'View reports…', click: () => handleDeepLink('cheaper://reports') },
+    { label: 'Save savings report as PDF…', enabled: !!gateway, click: () => savePdfReport() },
     { type: 'separator' },
     { label: 'Quit Cheaper', click: () => app.quit() },
   ]));
 }
 
 // --- actions (shared by tray + renderer) -----------------------------------
+
+// Save the gateway's /report page as a PDF, using Electron's own printToPDF.
+//
+// No PDF library and no headless-browser dependency: Chromium is already here, and
+// pulling in reportlab (Pillow wheels) or Puppeteer (a second signed browser binary)
+// would land a native/binary dependency inside a hardened-runtime, notarised,
+// cross-built app — the same packaging failure class that ruled out better-sqlite3.
+//
+// /report embeds its data server-side rather than fetching it, so there is nothing to
+// race: whatever printToPDF captures is the complete document. We still wait for
+// did-finish-load before printing, because capturing a page that has not finished
+// laying out yields a blank or half-drawn PDF.
+async function savePdfReport() {
+  if (!gateway) {
+    dialog.showMessageBox({
+      type: 'info', message: 'Start the gateway first',
+      detail: 'The report is rendered by the local gateway, which is not running.',
+    });
+    return { ok: false, reason: 'gateway-stopped' };
+  }
+
+  const stamp = new Date().toISOString().slice(0, 10);
+  const { canceled, filePath } = await dialog.showSaveDialog({
+    title: 'Save savings report',
+    defaultPath: `cheaper-savings-${stamp}.pdf`,
+    filters: [{ name: 'PDF', extensions: ['pdf'] }],
+  });
+  if (canceled || !filePath) return { ok: false, reason: 'canceled' };
+
+  // An offscreen window leaks if anything below throws, so it is destroyed in finally.
+  let w = null;
+  try {
+    w = new BrowserWindow({
+      show: false,
+      webPreferences: { offscreen: true, nodeIntegration: false, contextIsolation: true },
+    });
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('report did not load in time')), 20000);
+      w.webContents.once('did-finish-load', () => { clearTimeout(timer); resolve(); });
+      w.webContents.once('did-fail-load', (_e, code, desc) => {
+        clearTimeout(timer); reject(new Error(`report failed to load: ${desc} (${code})`));
+      });
+      w.loadURL(tokenUrl('/report'));
+    });
+
+    const pdf = await w.webContents.printToPDF({
+      pageSize: 'Letter',
+      printBackground: true,          // the KPI panels and rules are backgrounds
+      margins: { marginType: 'default' },
+      // A multi-page audit document without page numbers is not something anyone can
+      // cite, so the running header/footer stays on.
+      displayHeaderFooter: true,
+      headerTemplate: '<div></div>',
+      footerTemplate:
+        '<div style="font-size:8px;width:100%;padding:0 12mm;color:#666;'
+        + 'display:flex;justify-content:space-between">'
+        + '<span>Cheaper — model-routing savings report</span>'
+        + '<span>Page <span class="pageNumber"></span> of <span class="totalPages"></span></span>'
+        + '</div>',
+    });
+    fs.writeFileSync(filePath, pdf);
+    shell.showItemInFolder(filePath);
+    return { ok: true, path: filePath };
+  } catch (e) {
+    dialog.showMessageBox({ type: 'error', message: 'Could not save the report', detail: String(e && e.message || e) });
+    return { ok: false, reason: String(e && e.message || e) };
+  } finally {
+    if (w && !w.isDestroyed()) w.destroy();
+  }
+}
 
 async function doInstall() {
   const r = await runCli(['install', 'cli', 'plugin', 'gateway']);
@@ -230,6 +392,11 @@ ipcMain.handle('cheaper:uninstall-all', () => doUninstall());
 ipcMain.handle('cheaper:gateway-start', () => { startGateway(); return true; });
 ipcMain.handle('cheaper:gateway-stop', () => { stopGateway(); return true; });
 ipcMain.handle('cheaper:port', () => PORT);
+// Read fresh on every call (see dashToken() above) — the local renderer polls
+// /metrics itself over fetch() and needs the current token for the
+// x-cheaper-token header, since /metrics is one of the gated routes.
+ipcMain.handle('cheaper:token', () => dashToken());
+ipcMain.handle('cheaper:save-pdf', () => savePdfReport());
 
 // Savings peek: the self-contained peek engine ships inside the bundled CLI, so
 // it runs in-process here (read-only, fast) and returns the same report the
@@ -266,6 +433,17 @@ function refreshPeek() {
 
 app.whenReady().then(() => {
   fixPath();
+  // Register as the cheaper:// handler. On Windows, when running unpackaged
+  // (`electron .` in dev), Electron itself is the "exe" the OS would launch, so
+  // it needs the script path re-added as an explicit arg or the OS reopens plain
+  // electron.exe with no way to find main.js; a packaged build doesn't need that.
+  if (process.defaultApp) {
+    if (process.argv.length >= 2) {
+      app.setAsDefaultProtocolClient('cheaper', process.execPath, [path.resolve(process.argv[1])]);
+    }
+  } else {
+    app.setAsDefaultProtocolClient('cheaper');
+  }
   const iconPath = path.join(__dirname, 'assets', 'trayTemplate.png');
   const icon = nativeImage.createFromPath(iconPath);
   tray = new Tray(icon.isEmpty() ? nativeImage.createEmpty() : icon);
@@ -274,6 +452,7 @@ app.whenReady().then(() => {
   refreshMenu();
   startGateway();
   showWindow();
+  if (coldStartLink) handleDeepLink(coldStartLink);
   refreshPeek();
   setInterval(refreshPeek, 180000);
   if (process.platform === 'darwin' && app.dock) app.dock.hide();
