@@ -100,6 +100,17 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: npm run ${{ matrix.script }}
       - name: Upload installer artifacts
+        # The installer globs (*.exe/*.dmg/*.deb/*.rpm/*.AppImage) are what a
+        # human downloads; the latest*.yml globs are electron-builder's
+        # update-metadata files (version + path + sha512 per release) that
+        # electron-updater's autoUpdater.checkForUpdates() reads from the
+        # GitHub Release. Without them attached here, the client half wired in
+        # main.js (electron-updater + package.json's build.publish) has
+        # nothing to compare its version against and every check silently
+        # finds "no update" even when one exists. Each matrix OS only
+        # produces its own latest*.yml (Windows: latest.yml, macOS:
+        # latest-mac.yml, Linux: latest-linux.yml); if-no-files-found only
+        # fires when NONE of the globs below match anything for that OS.
         uses: actions/upload-artifact@v4
         with:
           name: installers-${{ matrix.os }}
@@ -110,6 +121,9 @@ jobs:
             dist/*.deb
             dist/*.rpm
             dist/*.AppImage
+            dist/latest.yml
+            dist/latest-mac.yml
+            dist/latest-linux.yml
 
   release:
     name: GitHub Release + R2 upload

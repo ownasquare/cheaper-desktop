@@ -9,11 +9,24 @@ const os = require('os');
 const fs = require('fs');
 const http = require('http');
 const { spawn, spawnSync } = require('child_process');
+// electron-updater reads the `app-update.yml` electron-builder embeds in the
+// packaged app FROM package.json's build.publish config at build time. In dev
+// (npm start / electron .) there is no packaged resources dir and no
+// app-update.yml, so every autoUpdater call below is gated on app.isPackaged.
+const { autoUpdater } = require('electron-updater');
 
 const PORT = process.env.CHEAPER_PORT || '8787';
 let tray = null;
 let win = null;
 let gateway = null;
+// PID of a gateway process this launch found ALREADY bound to PORT and adopted
+// instead of spawning a second one on top of it. This happens when a prior run
+// was killed hard enough (crash/SIGKILL/force-quit) that its 'before-quit'
+// handler never fired, so uvicorn outlived the app that started it. We have no
+// ChildProcess object for an adopted process -- only its PID -- so it needs its
+// own bookkeeping distinct from `gateway` (see PID_FILE below).
+let adoptedPid = null;
+let adoptedWatchdog = null;
 
 // A second `cheaper://` click (or a second app launch) must not spawn a second
 // gateway trying to bind the same port. Ask for the single-instance lock before
@@ -131,9 +144,9 @@ function readStatus() {
   try {
     delete require.cache[require.resolve(path.join(CLI, 'src', 'install.js'))];
     const s = require(path.join(CLI, 'src', 'install.js')).status();
-    return { ...s, cli: fs.existsSync(require(path.join(CLI, 'src', 'clilink.js')).launcherPath()), gatewayRunning: !!gateway };
+    return { ...s, cli: fs.existsSync(require(path.join(CLI, 'src', 'clilink.js')).launcherPath()), gatewayRunning: isGatewayUp() };
   } catch (e) {
-    return { error: String(e && e.message || e), gatewayRunning: !!gateway };
+    return { error: String(e && e.message || e), gatewayRunning: isGatewayUp() };
   }
 }
 
@@ -141,9 +154,103 @@ function notifyChanged() { if (win && !win.isDestroyed()) win.webContents.send('
 
 // --- gateway ---------------------------------------------------------------
 
+// Where we record the PID of a gateway WE spawned, so the NEXT launch (after a
+// crash/SIGKILL/force-quit that skipped 'before-quit') can tell "orphaned copy
+// of our own gateway, still healthy, adopt it" apart from "nothing there,
+// spawn fresh" apart from "something unrelated squatting on the port, don't
+// touch it". Kept next to dash.token, in the same directory the gateway itself
+// already owns.
+const PID_FILE = path.join(os.homedir(), '.cheaper', 'desktop-gateway.pid');
+
+function writePidFile(pid) {
+  try { fs.mkdirSync(path.dirname(PID_FILE), { recursive: true }); fs.writeFileSync(PID_FILE, String(pid)); }
+  catch { /* best effort -- worst case the next launch re-spawns instead of adopting */ }
+}
+function clearPidFile() { try { fs.unlinkSync(PID_FILE); } catch { /* already gone */ } }
+function readPidFile() {
+  try {
+    const pid = parseInt(fs.readFileSync(PID_FILE, 'utf8').trim(), 10);
+    return Number.isFinite(pid) && pid > 0 ? pid : null;
+  } catch { return null; }
+}
+// signal 0 sends nothing; it only probes whether the PID exists and is ours to
+// signal, which is exactly "is this still alive" without side effects.
+function isPidAlive(pid) { try { process.kill(pid, 0); return true; } catch { return false; } }
+
+function isGatewayUp() { return !!gateway || !!adoptedPid; }
+
+// Poll the adopted (not-our-child) process for as long as it's adopted, so a
+// gateway that dies on its own (killed externally, crashes) is noticed instead
+// of the tray showing "running" forever against a PID that no longer exists.
+function watchAdopted() {
+  if (adoptedWatchdog) return;
+  adoptedWatchdog = setInterval(() => {
+    if (adoptedPid && !isPidAlive(adoptedPid)) {
+      adoptedPid = null; clearPidFile(); notifyChanged();
+    }
+    if (!adoptedPid) { clearInterval(adoptedWatchdog); adoptedWatchdog = null; }
+  }, 5000);
+}
+
+// Same identity contract the gateway's own /healthz documents (see
+// cheaper-app/cli/assets/gateway/app/app.py): {ok:true, mode, upstream, models,
+// code_sha, auth_required, token_private}. Checked here so "something answered
+// 200 on /healthz" (any process bound to PORT, including an unrelated app that
+// squatted on it before we started) can't be mistaken for "the Cheaper gateway
+// answered its /healthz". A port squat won't produce this exact shape.
+function isOurGateway(rawBody) {
+  let j;
+  try { j = JSON.parse(rawBody); } catch { return false; }
+  return !!j && j.ok === true
+    && typeof j.mode === 'string'
+    && typeof j.auth_required === 'boolean'
+    && typeof j.token_private === 'boolean'
+    && typeof j.code_sha === 'string' && j.code_sha.length > 0;
+}
+
+// One-shot GET /healthz, resolved true only if it both answers and passes
+// isOurGateway(). Shared by waitForGateway() (startup gate) and the orphan
+// adoption check in startGateway() below.
+function probeOwnGateway(timeoutMs = 2000) {
+  return new Promise((resolve) => {
+    const req = http.get({ host: 'localhost', port: PORT, path: '/healthz', timeout: timeoutMs }, (res) => {
+      let body = '';
+      res.on('data', (d) => { body += d; });
+      res.on('end', () => resolve(!!res.statusCode && res.statusCode < 500 && isOurGateway(body)));
+      res.on('error', () => resolve(false));
+    });
+    req.on('error', () => resolve(false));
+    req.on('timeout', () => { req.destroy(); resolve(false); });
+  });
+}
+
 let starting = null; // the pip child while preparing (so a first-run download can't freeze the UI)
+let adopting = null;  // in-flight orphan-adoption probe, so overlapping calls don't double-spawn
 function startGateway() {
-  if (gateway || starting) return;
+  if (gateway || starting || adoptedPid || adopting) return;
+  const priorPid = readPidFile();
+  if (priorPid && isPidAlive(priorPid)) {
+    // A PID file survives our own crash; the process it names might still be
+    // OUR gateway (adopt it -- do not spawn a second one on the same port), or
+    // it might be a stale PID number reused by an unrelated process since (do
+    // not adopt that; fall through to a normal spawn, which will itself fail
+    // loudly if the port is genuinely held by someone else).
+    adopting = probeOwnGateway().then((isOurs) => {
+      adopting = null;
+      if (isOurs) {
+        adoptedPid = priorPid;
+        watchAdopted();
+        notifyChanged();
+      } else {
+        clearPidFile();
+        spawnGatewayProcess();
+      }
+    });
+    return;
+  }
+  spawnGatewayProcess();
+}
+function spawnGatewayProcess() {
   const dir = gatewayDir();
   const python = py();
   // Install deps OFF the main thread — a first-run pip download must never block
@@ -156,10 +263,11 @@ function startGateway() {
     starting = null;
     gateway = spawn(python, ['-m', 'uvicorn', '--app-dir', path.join(dir, 'app'),
       'app:app', '--port', PORT], { stdio: 'ignore' });
+    writePidFile(gateway.pid);
     // A missing python (ENOENT) emits an async 'error'; without this listener Node
     // would rethrow it as an uncaughtException and crash the whole app.
-    gateway.on('error', () => { gateway = null; notifyChanged(); });
-    gateway.on('exit', () => { gateway = null; notifyChanged(); });
+    gateway.on('error', () => { gateway = null; clearPidFile(); notifyChanged(); });
+    gateway.on('exit', () => { gateway = null; clearPidFile(); notifyChanged(); });
     notifyChanged();
   });
   notifyChanged();
@@ -167,25 +275,28 @@ function startGateway() {
 function stopGateway() {
   if (starting) { try { starting.kill(); } catch { /* already gone */ } starting = null; }
   if (gateway) { gateway.kill(); gateway = null; }
+  else if (adoptedPid) {
+    // Not our ChildProcess -- there's nothing to call .kill() on -- so signal
+    // the PID directly. process.kill() maps this to TerminateProcess on
+    // Windows, matching what ChildProcess#kill() does there too.
+    try { process.kill(adoptedPid, 'SIGTERM'); } catch { /* already gone */ }
+    adoptedPid = null;
+  }
+  clearPidFile();
   notifyChanged();
 }
 
-// Poll http://localhost:<PORT>/healthz until it answers ok, or give up after
-// timeoutMs. Used to gate the window's loadURL(dashboard) so we never race
-// uvicorn's startup (which itself waits behind the first-run pip install).
+// Poll http://localhost:<PORT>/healthz until it answers ok AND passes
+// isOurGateway() (see above), or give up after timeoutMs. Used to gate the
+// window's loadURL(dashboard) so we never race uvicorn's startup (which itself
+// waits behind the first-run pip install) -- and so a PORT SQUAT (another
+// local process that happened to bind PORT before we started) can't be
+// mistaken for a healthy gateway just because it answers 200 on some route.
 function waitForGateway(timeoutMs = 15000) {
   const deadline = Date.now() + timeoutMs;
   return new Promise((resolve) => {
-    const attempt = () => {
-      const req = http.get({ host: 'localhost', port: PORT, path: '/healthz', timeout: 2000 }, (res) => {
-        res.resume(); // drain
-        if (res.statusCode && res.statusCode < 500) { resolve(true); return; }
-        retry();
-      });
-      req.on('error', retry);
-      req.on('timeout', () => { req.destroy(); retry(); });
-    };
-    const retry = () => {
+    const attempt = async () => {
+      if (await probeOwnGateway(2000)) { resolve(true); return; }
       if (Date.now() >= deadline) { resolve(false); return; }
       setTimeout(attempt, 400);
     };
@@ -204,15 +315,39 @@ function dashToken() {
   try { return fs.readFileSync(path.join(os.homedir(), '.cheaper', 'dash.token'), 'utf8').trim(); }
   catch { return ''; }
 }
-function dashUrl(tab) {
-  const t = dashToken();
+// By default the token travels as the x-cheaper-token HEADER (via
+// loadURLWithToken() below), never in the URL: a URL-embedded token lands in
+// Electron's own navigation state and, if it ever reached a real browser,
+// history/logs. Pass forExternal:true only for a URL that is about to be
+// handed to shell.openExternal() — the OS browser has no way to receive a
+// custom header, so that ONE path still needs the token in the query string.
+// (dash.token itself never rotates; a proper fix for the external-browser case
+// is a short-lived, single-use handoff token minted by the gateway itself —
+// see the comment at the 'Open dashboard in browser' menu item. That requires
+// a gateway-side endpoint and the gateway lives in cheaper-app, out of scope
+// for this repo.)
+function dashUrl(tab, { forExternal = false } = {}) {
+  const t = forExternal ? dashToken() : '';
   return `http://localhost:${PORT}/dashboard` + (t ? `?token=${encodeURIComponent(t)}` : '') + (tab ? `#${tab}` : '');
 }
-// Same token-append rule for the other gated routes (/report, /metrics, /logs,
-// /peek, /api/**). /healthz is the only route that must stay unauthenticated.
-function tokenUrl(routePath) {
-  const t = dashToken();
+// Same rule for the other gated routes (/report, /metrics, /logs, /peek,
+// /api/**). /healthz is the only route that must stay unauthenticated.
+function tokenUrl(routePath, { forExternal = false } = {}) {
+  const t = forExternal ? dashToken() : '';
   return `http://localhost:${PORT}${routePath}` + (t ? `?token=${encodeURIComponent(t)}` : '');
+}
+// Electron's loadURL() accepts extraHeaders as a "Key: value\n"-separated
+// string. Read fresh every call — same reason as dashToken() above: the
+// gateway may mint the token AFTER we've already launched it.
+function tokenHeaders() {
+  const t = dashToken();
+  return t ? `x-cheaper-token: ${t}\n` : '';
+}
+// win.loadURL(dashUrl(...)) / w.loadURL(tokenUrl(...)) both need this same
+// header attached; named so the pairing (URL without a token + header with
+// one) can't drift apart at a call site.
+function loadURLWithToken(webContents, url) {
+  return webContents.loadURL(url, { extraHeaders: tokenHeaders() });
 }
 
 // --- window ----------------------------------------------------------------
@@ -244,7 +379,7 @@ async function loadDashboard() {
   if (ok) {
     const tab = pendingDeepLink;
     pendingDeepLink = null;
-    win.loadURL(dashUrl(tab));
+    loadURLWithToken(win.webContents, dashUrl(tab));
     dashboardReady = true;
     // A deep link that arrived while we were mid-load (waitForGateway can take
     // several seconds on a cold gateway) is already baked into the URL above via
@@ -253,6 +388,21 @@ async function loadDashboard() {
     win.loadURL(errorPageHtml('The routing gateway did not respond in time.'));
   }
 }
+
+// Every page this window is ever DELIBERATELY navigated to by main.js, checked
+// by exact string. Kept as a Set (not a prefix rule) for the two generated
+// data: pages, precisely so a compromised/XSS'd dashboard page cannot pivot
+// this window to an ARBITRARY attacker-chosen data: URL just by guessing a
+// prefix -- it would have to reproduce one of these exact, main-process-only
+// strings, which it cannot influence. http://localhost:<PORT>/ is allowed by
+// prefix because the dashboard's own in-app links (tabs, hash routing) and
+// its own <a> targets legitimately stay same-origin.
+const TRUSTED_LOCAL_ORIGIN = `http://localhost:${PORT}/`;
+function isAllowedNavigation(url) {
+  if (url.startsWith(TRUSTED_LOCAL_ORIGIN)) return true;
+  return trustedDataPages.has(url);
+}
+const trustedDataPages = new Set([SPLASH_HTML]);
 
 function showWindow() {
   if (win && !win.isDestroyed()) { win.show(); win.focus(); return; }
@@ -267,36 +417,95 @@ function showWindow() {
     if (/^https?:\/\//.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
+  // NAVIGATION GUARD: preload.js unconditionally exposes the `cheaper` bridge
+  // (status/installAll/uninstallAll/peek/token/...) to whatever this window
+  // has loaded, with no per-origin check of its own. Without this guard,
+  // ANY top-level navigation away from our own content -- a link, a redirect,
+  // window.location set by injected/compromised page script -- would carry
+  // that bridge along to the new, untrusted origin. will-navigate covers
+  // content-initiated navigation (including the Retry button's fake-scheme
+  // "navigation", handled first below); will-redirect covers a same-origin
+  // response that 30x's us somewhere else. Only http://localhost:<PORT>/* and
+  // our own two generated data: pages are allowed through.
+  win.webContents.on('will-navigate', (e, url) => {
+    if (url.startsWith('cheaper-retry://')) { e.preventDefault(); loadDashboard(); return; }
+    if (!isAllowedNavigation(url)) e.preventDefault();
+  });
+  win.webContents.on('will-redirect', (e, url) => {
+    if (!isAllowedNavigation(url)) e.preventDefault();
+  });
   // Splash first so the window is never blank while the gateway (and, on first
   // run, its pip install) comes up.
   win.loadURL(SPLASH_HTML);
-  // The error page's Retry button "navigates" to a fake scheme; intercept it
-  // (there's no handler registered for it, so the real navigation must never
-  // proceed) and re-run the health-gated load instead.
-  win.webContents.on('will-navigate', (e, url) => {
-    if (url.startsWith('cheaper-retry://')) { e.preventDefault(); loadDashboard(); }
-  });
   loadDashboard();
   win.on('closed', () => { win = null; dashboardReady = false; });
 }
 
+// --- auto-update -------------------------------------------------------------
+//
+// package.json's build.publish (github: ownasquare/cheaper-desktop) makes
+// electron-builder embed an app-update.yml resource electron-updater reads at
+// runtime; CI must also upload the sibling latest.yml / latest-mac.yml /
+// latest-linux.yml electron-builder generates next to each installer, or this
+// side has nothing to compare its version against (see .github/workflows/release.yml).
+let updateState = { status: app.isPackaged ? 'idle' : 'dev-build' };
+function setUpdateState(status, extra) { updateState = { status, ...(extra || {}) }; refreshMenu(); }
+
+function initAutoUpdater() {
+  if (!app.isPackaged) return; // no app-update.yml outside a real build; checkForUpdates() would just throw
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on('checking-for-update', () => setUpdateState('checking'));
+  autoUpdater.on('update-available', (info) => setUpdateState('available', { version: info.version }));
+  autoUpdater.on('update-not-available', () => setUpdateState('not-available'));
+  autoUpdater.on('error', (err) => setUpdateState('error', { message: String(err && err.message || err) }));
+  autoUpdater.on('download-progress', (p) => setUpdateState('downloading', { percent: Math.round(p.percent) }));
+  autoUpdater.on('update-downloaded', (info) => setUpdateState('downloaded', { version: info.version }));
+  checkForUpdates();
+}
+function checkForUpdates() {
+  if (!app.isPackaged) return;
+  autoUpdater.checkForUpdates().catch((e) => setUpdateState('error', { message: String(e && e.message || e) }));
+}
+
+// One menu row reflecting updateState; null (and omitted entirely) on a dev
+// build, where there is nothing to check against.
+function updateMenuItem() {
+  switch (updateState.status) {
+    case 'dev-build': return null;
+    case 'checking': return { label: 'Checking for updates…', enabled: false };
+    case 'available': return { label: `Update ${updateState.version} available — downloading…`, enabled: false };
+    case 'downloading': return { label: `Downloading update… ${updateState.percent || 0}%`, enabled: false };
+    case 'downloaded': return { label: `Restart to install ${updateState.version}…`, click: () => autoUpdater.quitAndInstall() };
+    case 'error': return { label: 'Update check failed — retry', click: checkForUpdates };
+    default: return { label: 'Check for updates…', click: checkForUpdates };
+  }
+}
+
 function refreshMenu() {
   if (!tray) return;
+  const up = isGatewayUp();
+  const updateItem = updateMenuItem();
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: gateway ? 'Gateway: running' : 'Gateway: stopped', enabled: false },
+    { label: up ? 'Gateway: running' : 'Gateway: stopped', enabled: false },
     { type: 'separator' },
     { label: 'Open Cheaper…', click: showWindow },
     { label: 'Install everything', click: () => doInstall() },
     { label: 'Uninstall everything…', click: () => doUninstall() },
     { type: 'separator' },
-    { label: gateway ? 'Stop gateway' : 'Start gateway', click: () => (gateway ? stopGateway() : startGateway()) },
-    { label: 'Open dashboard in browser', click: () => shell.openExternal(dashUrl()) },
+    { label: up ? 'Stop gateway' : 'Start gateway', click: () => (up ? stopGateway() : startGateway()) },
+    // shell.openExternal hands the URL (unavoidably including the token — see
+    // dashUrl()'s `forExternal` note) to the OS browser, which cannot receive a
+    // custom header, so this is the one navigation that still puts the token in
+    // a URL rather than the x-cheaper-token header.
+    { label: 'Open dashboard in browser', click: () => shell.openExternal(dashUrl(undefined, { forExternal: true })) },
     // Dogfood the same deep-link path a `cheaper://logs` / `cheaper://reports`
     // click would take, so the routing/allowlist/token logic only exists once.
     { label: 'View logs…', click: () => handleDeepLink('cheaper://logs') },
     { label: 'View reports…', click: () => handleDeepLink('cheaper://reports') },
-    { label: 'Save savings report as PDF…', enabled: !!gateway, click: () => savePdfReport() },
+    { label: 'Save savings report as PDF…', enabled: up, click: () => savePdfReport() },
     { type: 'separator' },
+    ...(updateItem ? [updateItem, { type: 'separator' }] : []),
     { label: 'Quit Cheaper', click: () => app.quit() },
   ]));
 }
@@ -315,7 +524,7 @@ function refreshMenu() {
 // did-finish-load before printing, because capturing a page that has not finished
 // laying out yields a blank or half-drawn PDF.
 async function savePdfReport() {
-  if (!gateway) {
+  if (!isGatewayUp()) {
     dialog.showMessageBox({
       type: 'info', message: 'Start the gateway first',
       detail: 'The report is rendered by the local gateway, which is not running.',
@@ -344,7 +553,7 @@ async function savePdfReport() {
       w.webContents.once('did-fail-load', (_e, code, desc) => {
         clearTimeout(timer); reject(new Error(`report failed to load: ${desc} (${code})`));
       });
-      w.loadURL(tokenUrl('/report'));
+      loadURLWithToken(w.webContents, tokenUrl('/report'));
     });
 
     const pdf = await w.webContents.printToPDF({
@@ -455,6 +664,7 @@ app.whenReady().then(() => {
   if (coldStartLink) handleDeepLink(coldStartLink);
   refreshPeek();
   setInterval(refreshPeek, 180000);
+  initAutoUpdater();
   if (process.platform === 'darwin' && app.dock) app.dock.hide();
 });
 

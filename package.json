@@ -1,6 +1,6 @@
 {
   "name": "cheaper-desktop",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "Cheaper — menu-bar app: start/stop the routing gateway and watch live savings.",
   "main": "main.js",
   "scripts": {
@@ -26,7 +26,8 @@
     "electron-builder": "^24.13.3"
   },
   "dependencies": {
-    "cheaper": "file:../cheaper-app/cli"
+    "cheaper": "file:../cheaper-app/cli",
+    "electron-updater": "^6.3.9"
   },
   "build": {
     "appId": "com.beladed.cheaper",
@@ -45,6 +46,13 @@
       {
         "from": "node_modules/cheaper",
         "to": "cli"
+      }
+    ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "ownasquare",
+        "repo": "cheaper-desktop"
       }
     ],
     "protocols": [

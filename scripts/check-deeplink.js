@@ -51,8 +51,80 @@ if (wf) {
     ['CI still builds Windows', /windows-latest/.test(wf)],
     ['the mac job survives absent signing credentials',
       /CSC_IDENTITY_AUTO_DISCOVERY/.test(wf)],
+    // Update-metadata artifacts. electron-updater's checkForUpdates() reads
+    // latest.yml/latest-mac.yml/latest-linux.yml from the GitHub Release; the
+    // installer-only glob (*.exe/*.dmg/*.deb/*.rpm/*.AppImage) silently drops
+    // them, which leaves the client half wired for nothing.
+    ['CI uploads Windows update metadata (latest.yml)',
+      /dist\/latest\.yml/.test(wf)],
+    ['CI uploads macOS update metadata (latest-mac.yml)',
+      /dist\/latest-mac\.yml/.test(wf)],
+    ['CI uploads Linux update metadata (latest-linux.yml)',
+      /dist\/latest-linux\.yml/.test(wf)],
   );
 }
+
+// --- navigation guard (preload.js unconditionally exposes `cheaper` to
+// whatever main.js's single BrowserWindow has loaded; these checks are the
+// only thing stopping that from following an untrusted top-level navigation).
+checks.push(
+  ['will-navigate is intercepted (not just cheaper-retry://)',
+    /will-navigate['"][\s\S]{0,400}isAllowedNavigation/.test(main)],
+  ['will-redirect is ALSO gated, not just will-navigate',
+    /will-redirect['"][\s\S]{0,200}isAllowedNavigation/.test(main)],
+  ['the allowlist is scoped to our own localhost origin, not a bare "http" prefix',
+    /http:\/\/localhost:\$\{PORT\}\//.test(main)],
+);
+
+// --- gateway identity verification (a PORT SQUAT -- another local process
+// bound to PORT before we started -- must not be mistaken for our gateway
+// just because SOMETHING answered 200 on /healthz).
+checks.push(
+  ['gateway identity is checked past a bare 200 (code_sha/auth_required shape)',
+    /code_sha/.test(main) && /auth_required/.test(main) && /isOurGateway/.test(main)],
+  ['waitForGateway() actually calls the identity check, not just statusCode',
+    /function waitForGateway[\s\S]{0,400}probeOwnGateway/.test(main)],
+);
+
+// --- orphaned-gateway recovery (before-quit is the only cleanup on an exit
+// path; a crash/SIGKILL/force-quit leaves uvicorn holding PORT with nothing
+// in memory to say so on the next launch).
+checks.push(
+  ['a PID file records the gateway we spawned', /PID_FILE/.test(main)],
+  ['startGateway() checks for + can adopt a still-alive prior PID',
+    /function startGateway[\s\S]{0,400}readPidFile/.test(main)],
+  ['adoption is verified against gateway identity, not a bare "PID exists"',
+    /adopting = probeOwnGateway/.test(main)],
+  ['stopGateway() can terminate an ADOPTED pid too, not only a ChildProcess we spawned',
+    /function stopGateway[\s\S]{0,400}adoptedPid/.test(main)],
+);
+
+// --- token-in-URL exposure (shell.openExternal(dashUrl()) put the live
+// dash.token in a URL that lands in browser history + the gateway access log;
+// the renderer's own /metrics fetch already used the x-cheaper-token header).
+checks.push(
+  ['internal loadURL() calls send the token via header, not the URL',
+    /extraHeaders/.test(main) && /x-cheaper-token/.test(main)],
+  ['the internal dashboard load goes through the header-carrying helper',
+    /loadURLWithToken\(win\.webContents/.test(main)],
+  ['the PDF report load ALSO goes through the header-carrying helper',
+    /loadURLWithToken\(w\.webContents/.test(main)],
+  ['dashUrl() only puts the token in the URL when explicitly bound for an external browser',
+    /forExternal/.test(main)],
+);
+
+// --- auto-update wiring (zero autoUpdater references + no publish block was
+// the finding; a client that's wired but has nothing to publish to is still
+// broken, so both halves are checked).
+checks.push(
+  ['electron-updater is required and wired to autoUpdater', /require\(['"]electron-updater['"]\)/.test(main) && /autoUpdater/.test(main)],
+  ['a real update check is gated on app.isPackaged (no app-update.yml in dev)',
+    /app\.isPackaged/.test(main)],
+  ['package.json declares a build.publish provider for electron-builder to target',
+    !!(pkg.build && pkg.build.publish && pkg.build.publish[0] && pkg.build.publish[0].provider)],
+  ['electron-updater is an installed dependency (not just referenced)',
+    !!(pkg.dependencies && pkg.dependencies['electron-updater'])],
+);
 
 let bad = 0;
 for (const [name, ok] of checks) {
