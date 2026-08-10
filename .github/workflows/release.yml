@@ -202,6 +202,30 @@ jobs:
         run: |
           if [ -z "${USE_SYSTEM_FPM:-}" ]; then unset USE_SYSTEM_FPM; fi
           npm run ${{ matrix.script }}
+      - name: Give the arm64 update metadata its own name
+        # electron-updater fetches per-architecture metadata: x86_64 Linux asks for
+        # latest-linux.yml, arm64 Linux asks for latest-linux-arm64.yml. electron-builder
+        # names the file after the arch it is building only when that arch is NOT the
+        # host default — so on a NATIVE arm64 runner it writes the plain latest-linux.yml
+        # describing arm64 artifacts, colliding with the x86_64 lane's file of the same
+        # name. download-artifact then merges with merge-multiple and one silently
+        # overwrites the other.
+        #
+        # That is not hypothetical: v0.4.1 shipped a latest-linux.yml listing only
+        # x86_64 files, so an arm64 client either found nothing or would have been handed
+        # Cheaper-0.4.1-x86_64.AppImage — the wrong architecture — under a filename that
+        # looks authoritative.
+        #
+        # Conditional on the file existing, so this is correct whichever name
+        # electron-builder chooses in a future version: if it already emits the -arm64
+        # name there is nothing to rename and this is a no-op.
+        if: matrix.os == 'ubuntu-24.04-arm'
+        run: |
+          if [ -f dist/latest-linux.yml ]; then
+            mv dist/latest-linux.yml dist/latest-linux-arm64.yml
+            echo "renamed latest-linux.yml -> latest-linux-arm64.yml"
+          fi
+          ls -1 dist/*.yml || true
       - name: Upload installer artifacts
         # The installer globs (*.exe/*.dmg/*.deb/*.rpm/*.AppImage) are what a
         # human downloads; the latest*.yml globs are electron-builder's
@@ -231,6 +255,7 @@ jobs:
             cheaper-desktop/dist/latest.yml
             cheaper-desktop/dist/latest-mac.yml
             cheaper-desktop/dist/latest-linux.yml
+            cheaper-desktop/dist/latest-linux-arm64.yml
 
   release:
     name: GitHub Release + R2 upload
@@ -246,6 +271,25 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
+      - name: The update metadata must cover every platform
+        # electron-updater failures are SILENT by construction: a client that cannot fetch
+        # its platform's metadata file reports "no update available", which is
+        # indistinguishable from being up to date. Nobody files a bug for an update they
+        # were never offered. v0.4.1 shipped with no latest-linux-arm64.yml at all and
+        # nothing anywhere said so.
+        run: |
+          missing=0
+          for f in latest.yml latest-mac.yml latest-linux.yml latest-linux-arm64.yml; do
+            if [ ! -f "artifacts/$f" ]; then
+              echo "::error::artifacts/$f is missing — auto-update is silently dead for that platform/arch"
+              missing=$((missing+1))
+            fi
+          done
+          if [ "$missing" -gt 0 ]; then
+            echo "present:"; ls -1 artifacts/*.yml 2>/dev/null | sed 's/^/  /' || echo "  (none)"
+            exit 1
+          fi
+          echo "update metadata present for all four platform/arch combinations"
       - name: Create GitHub Release and attach installers
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
