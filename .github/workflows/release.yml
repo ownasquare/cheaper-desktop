@@ -41,8 +41,22 @@ jobs:
           - os: ubuntu-latest
             script: "dist:linux"
     runs-on: ${{ matrix.os }}
+    # EVERY secret-presence test a step's `if:` needs must be hoisted to here and read
+    # back as `env.*`. The `secrets` context is NOT available in a job- or step-level
+    # `if:`; using it there does not evaluate to false, it makes the WHOLE WORKFLOW FILE
+    # INVALID. GitHub then creates no jobs at all and the run fails in 0s with the
+    # generic "This run likely failed because of a workflow file issue" — no annotation,
+    # no job, nothing naming the offending line.
+    #
+    # That is exactly what happened between 2026-08-07 and 2026-08-09: the Apple-key step
+    # below was written as `secrets.APPLE_API_KEY_P8 != ''`, and EVERY release run failed
+    # instantly. The 3-OS matrix never built once in that window, which is why no
+    # Cheaper-Setup-0.4.0.exe exists and why cheaper-deploy.sh's `*.exe` key had nothing
+    # to upload. The bug looked like "Windows was never built" and was really "the file
+    # could not be parsed".
     env:
       HAS_AZURE_SIGNING: ${{ secrets.AZURE_CLIENT_ID != '' }}
+      HAS_APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_P8 != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -69,7 +83,7 @@ jobs:
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
         run: npm run ${{ matrix.script }}
       - name: Write Apple API key (macOS, only if provided)
-        if: matrix.os == 'macos-latest' && secrets.APPLE_API_KEY_P8 != ''
+        if: matrix.os == 'macos-latest' && env.HAS_APPLE_API_KEY == 'true'
         run: |
           echo "${APPLE_API_KEY_P8}" > "${RUNNER_TEMP}/AuthKey.p8"
           echo "APPLE_API_KEY=${RUNNER_TEMP}/AuthKey.p8" >> "$GITHUB_ENV"
