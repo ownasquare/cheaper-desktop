@@ -12,7 +12,18 @@ name: Release
 # signing/notarization (Apple Developer ID + notarytool credentials). Every
 # signing secret is optional — its absence produces an unsigned artifact
 # instead of failing the build.
-# Bundles the published `cheaper` npm package (a devDependency) as the CLI.
+#
+# THE CLI IS A SIBLING CHECKOUT, NOT AN NPM PACKAGE. package.json declares
+# "cheaper": "file:../cheaper-app/cli", so `npm install` here resolves the CLI
+# from a path OUTSIDE this repository. Checking out cheaper-desktop alone makes
+# that path nonexistent and npm install fails on every runner. This header used
+# to claim the CLI came from "the published npm package (a devDependency)",
+# which stopped being true in 740b6e5 — the very commit that added this matrix,
+# so the combination was never once exercised: the last green run (2026-08-07
+# 01:23) predates it by four hours, and every run after it died on the invalid
+# `if:` expression before npm install could report the real problem.
+# Both halves are fixed now, so the checkout below is load-bearing: it puts
+# cheaper-app where package.json already says the CLI lives.
 
 on:
   push:
@@ -40,6 +51,14 @@ jobs:
             script: "dist:mac"
           - os: ubuntu-latest
             script: "dist:linux"
+          # Linux arm64, on a native arm64 runner rather than cross-compiled. fpm and
+          # AppImage both shell out to arch-specific tooling, and the one attempt to
+          # produce these on a developer's Apple Silicon machine emitted a 96-BYTE .deb —
+          # a valid-looking empty `ar` archive that no version check would have caught,
+          # because its FILENAME was perfectly well formed. Native runners are free for
+          # public repositories, which this is.
+          - os: ubuntu-24.04-arm
+            script: "dist:linux"
     runs-on: ${{ matrix.os }}
     # EVERY secret-presence test a step's `if:` needs must be hoisted to here and read
     # back as `env.*`. The `secrets` context is NOT available in a job- or step-level
@@ -57,11 +76,38 @@ jobs:
     env:
       HAS_AZURE_SIGNING: ${{ secrets.AZURE_CLIENT_ID != '' }}
       HAS_APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_P8 != '' }}
+    defaults:
+      run:
+        working-directory: cheaper-desktop
     steps:
+      # Both repos are checked out as SIBLINGS, reproducing the layout package.json
+      # already depends on: "cheaper": "file:../cheaper-app/cli". Without the second
+      # checkout, npm install fails on every runner with an unresolvable file: path —
+      # and it would fail AFTER the matrix appears to start, which reads as a build
+      # problem rather than a layout problem.
       - uses: actions/checkout@v4
+        with:
+          path: cheaper-desktop
+      - uses: actions/checkout@v4
+        with:
+          repository: ownasquare/cheaper
+          path: cheaper-app
+          # Pin to the tag being released when there is one, so the CLI bundled into the
+          # installers is the CLI that shipped with it. A workflow_dispatch has no tag and
+          # takes the default branch.
+          ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+      - name: Verify the sibling CLI is actually present
+        # A missing or empty cheaper-app/cli would otherwise surface as an opaque npm
+        # error several lines later. Name the real cause here, once.
+        run: |
+          test -f ../cheaper-app/cli/package.json || {
+            echo "::error::../cheaper-app/cli/package.json is missing — the sibling checkout did not land where package.json's file: dependency expects it."
+            exit 1
+          }
+          echo "bundling CLI version $(node -p "require('../cheaper-app/cli/package.json').version")"
       - name: Install dependencies
         run: npm install
       - name: Install Trusted Signing CLI (Windows)
@@ -111,7 +157,10 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: npm run ${{ matrix.script }}
       - name: Build installer (Linux)
-        if: matrix.os == 'ubuntu-latest'
+        # Both Linux lanes — x86_64 on ubuntu-latest and arm64 on ubuntu-24.04-arm — run
+        # the same script; electron-builder targets the runner's own architecture, which
+        # is the entire reason the arm64 lane is a separate native runner.
+        if: startsWith(matrix.os, 'ubuntu')
         run: npm run ${{ matrix.script }}
       - name: Upload installer artifacts
         # The installer globs (*.exe/*.dmg/*.deb/*.rpm/*.AppImage) are what a
@@ -129,15 +178,19 @@ jobs:
         with:
           name: installers-${{ matrix.os }}
           if-no-files-found: error
+          # Workspace-relative, NOT affected by the job's `defaults.run.working-directory`
+          # — that only applies to `run:` steps. Left as bare `dist/*` after the sibling
+          # checkout moved the repo into cheaper-desktop/, this would have matched nothing
+          # and tripped if-no-files-found on every lane.
           path: |
-            dist/*.exe
-            dist/*.dmg
-            dist/*.deb
-            dist/*.rpm
-            dist/*.AppImage
-            dist/latest.yml
-            dist/latest-mac.yml
-            dist/latest-linux.yml
+            cheaper-desktop/dist/*.exe
+            cheaper-desktop/dist/*.dmg
+            cheaper-desktop/dist/*.deb
+            cheaper-desktop/dist/*.rpm
+            cheaper-desktop/dist/*.AppImage
+            cheaper-desktop/dist/latest.yml
+            cheaper-desktop/dist/latest-mac.yml
+            cheaper-desktop/dist/latest-linux.yml
 
   release:
     name: GitHub Release + R2 upload
@@ -166,11 +219,44 @@ jobs:
         if: ${{ env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != '' }}
         run: |
           set -euo pipefail
+          echo "artifacts produced by this run:"; ls -l artifacts | sed 's/^/  /'
+          missing=0
           put() {
-            local f
+            local f n
+            n=$(ls artifacts/$1 2>/dev/null | wc -l | tr -d ' ')
             f=$(ls artifacts/$1 2>/dev/null | head -n1 || true)
-            if [ -z "$f" ]; then echo "::warning::no file for $1 -> $2"; return; fi
+            if [ -z "$f" ]; then
+              # NOT a warning. Every destination here is a STABLE key, so a platform with
+              # no artifact does not get skipped harmlessly — its key keeps serving the
+              # PREVIOUS release while the others move up, under a website that has
+              # already been relabelled. dl.cheaper.app served Linux 0.1.0 for days
+              # exactly this way. Fail the job and name the key.
+              echo "::error::no artifact matched '$1' — r2://$R2_BUCKET/$2 would keep serving its PREVIOUS version while other platforms move to ${GITHUB_REF_NAME}"
+              missing=$((missing+1)); return
+            fi
+            if [ "$n" -gt 1 ]; then
+              echo "::error::'$1' matched $n files; refusing to guess which one belongs at $2"
+              ls artifacts/$1 | sed 's/^/    /'
+              missing=$((missing+1)); return
+            fi
             echo "Uploading $f -> r2://$R2_BUCKET/$2"
             npx --yes wrangler@4 r2 object put "$R2_BUCKET/$2" --file "$f" --remote
           }
-          put "*.exe" "cheaper-windows-x64.exe"
+          put "*.exe"              "cheaper-windows-x64.exe"
+          put "*-amd64.deb"        "cheaper-linux-amd64.deb"
+          put "*-x86_64.rpm"       "cheaper-linux-x86_64.rpm"
+          put "*-x86_64.AppImage"  "cheaper-linux-x86_64.AppImage"
+          # Linux arm64 — built natively by the ubuntu-24.04-arm lane. The arch token in
+          # each filename comes from electron-builder's own arch mapping and is NOT
+          # uniform across packagers: deb and AppImage use "arm64", rpm uses "aarch64"
+          # (builder-util/out/arch.js::toLinuxArchString returns aarch64 for pacman, rpm
+          # and flatpak, and arm64 for everything else). Guessing one spelling for all
+          # three is how a release ends up with a key nobody notices is stale.
+          put "*-arm64.deb"        "cheaper-linux-arm64.deb"
+          put "*-aarch64.rpm"      "cheaper-linux-arm64.rpm"
+          put "*-arm64.AppImage"   "cheaper-linux-arm64.AppImage"
+          if [ "$missing" -gt 0 ]; then
+            echo "::error::$missing R2 key(s) were not updated — dl.cheaper.app is now serving a MIX of versions."
+            exit 1
+          fi
+          echo "all R2 keys updated to ${GITHUB_REF_NAME}"
