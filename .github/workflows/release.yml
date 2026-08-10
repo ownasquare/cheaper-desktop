@@ -191,10 +191,17 @@ jobs:
         # is the entire reason the arm64 lane is a separate native runner.
         if: startsWith(matrix.os, 'ubuntu')
         env:
-          # Harmless on the x86_64 lane (its bundled fpm works), so it is set for both
-          # rather than duplicating the step behind another condition.
           USE_SYSTEM_FPM: ${{ matrix.os == 'ubuntu-24.04-arm' && 'true' || '' }}
-        run: npm run ${{ matrix.script }}
+        # THE SAME EMPTY-STRING TRAP AS CSC_LINK ABOVE, and it was introduced HERE while
+        # fixing it THERE. The ternary yields '' on the x86_64 lane, and app-builder tests
+        # USE_SYSTEM_FPM for PRESENCE, not truthiness — so an empty string still means
+        # "use the system fpm", on the one lane where no system fpm is installed. It broke
+        # ubuntu-latest, which had built successfully in the previous run:
+        #   ⨯ cannot execute  cause=exec: "fpm": executable file not found in $PATH
+        # An absent value has to be an ABSENT VARIABLE. Setting it to "" is setting it.
+        run: |
+          if [ -z "${USE_SYSTEM_FPM:-}" ]; then unset USE_SYSTEM_FPM; fi
+          npm run ${{ matrix.script }}
       - name: Upload installer artifacts
         # The installer globs (*.exe/*.dmg/*.deb/*.rpm/*.AppImage) are what a
         # human downloads; the latest*.yml globs are electron-builder's
