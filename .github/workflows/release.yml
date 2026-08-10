@@ -155,12 +155,45 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: npm run ${{ matrix.script }}
+        # An ABSENT secret arrives as an EMPTY STRING, not as an unset variable, and
+        # electron-builder resolves an empty CSC_LINK as a relative path — which becomes
+        # the working directory. The build then dies with
+        #   ⨯ /Users/runner/work/cheaper-desktop/cheaper-desktop/cheaper-desktop not a file
+        # naming a directory nobody wrote, three levels of repo name deep, with no mention
+        # of signing at all. This is the SAME defect the Windows step above already
+        # documents for WIN_CSC_LINK; that one was found and fixed, this one was not,
+        # because the matrix had never run since the day it was written.
+        # Unset-if-empty rather than dropping the vars: a real CSC_LINK must still work.
+        run: |
+          if [ -z "${CSC_LINK:-}" ]; then unset CSC_LINK; fi
+          if [ -z "${CSC_KEY_PASSWORD:-}" ]; then unset CSC_KEY_PASSWORD; fi
+          npm run ${{ matrix.script }}
+      - name: Provide a native fpm for the arm64 Linux lane
+        # electron-builder 24.x downloads its OWN fpm and only publishes an x86 build of
+        # it (fpm-1.9.3-2.3.1-linux-x86). On an arm64 runner that binary cannot execute:
+        #   ⨯ cannot execute  cause=exit status 1
+        #     errorOut=.../fpm/.../ruby: cannot execute binary file: Exec format error
+        # The message names ruby and an Exec format error, so it reads as a corrupt
+        # download rather than "this packager has no arm64 build". USE_SYSTEM_FPM makes
+        # electron-builder use the fpm we install here instead of fetching its own.
+        # AppImage does not use fpm; deb and rpm both do, and rpm additionally needs
+        # rpmbuild, which is not on the runner image.
+        if: matrix.os == 'ubuntu-24.04-arm'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends rpm ruby ruby-dev build-essential
+          sudo gem install --no-document fpm
+          fpm --version
+          rpmbuild --version
       - name: Build installer (Linux)
         # Both Linux lanes — x86_64 on ubuntu-latest and arm64 on ubuntu-24.04-arm — run
         # the same script; electron-builder targets the runner's own architecture, which
         # is the entire reason the arm64 lane is a separate native runner.
         if: startsWith(matrix.os, 'ubuntu')
+        env:
+          # Harmless on the x86_64 lane (its bundled fpm works), so it is set for both
+          # rather than duplicating the step behind another condition.
+          USE_SYSTEM_FPM: ${{ matrix.os == 'ubuntu-24.04-arm' && 'true' || '' }}
         run: npm run ${{ matrix.script }}
       - name: Upload installer artifacts
         # The installer globs (*.exe/*.dmg/*.deb/*.rpm/*.AppImage) are what a
