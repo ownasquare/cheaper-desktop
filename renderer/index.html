@@ -13,6 +13,14 @@ h1{font-size:16px;margin:0 0 2px}h2{font-size:12px;text-transform:uppercase;lett
 .row{display:flex;justify-content:space-between;font-size:12px;padding:5px 0;border-bottom:1px solid var(--line)}
 .pill{padding:1px 7px;border-radius:999px;font-size:11px}
 .haiku{background:#0e3b2e;color:#5eead4}.sonnet{background:#0e2a4d;color:#7cc0ff}.opus{background:#3b1020;color:#ff9db0}
+.fam{background:#1c1c22;color:var(--fg)}
+.hdr{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.hdr button{flex:0 0 auto;padding:6px 12px;font-size:12px}
+.badge{display:inline-block;border-radius:999px;padding:1px 9px;font-size:11px;font-weight:650;border:1px solid var(--line);color:var(--mut);margin-right:8px}
+.badge.paid{color:var(--amber);border-color:var(--amber)}
+.pitch{color:var(--mut);font-size:12px;margin:2px 0 14px}
+.cmp{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:12px}
+.pos{color:var(--green)}.neg{color:var(--red)}
 .off{color:var(--mut);text-align:center;margin-top:40px}
 .st{display:flex;justify-content:space-between;font-size:12.5px;padding:6px 0;border-bottom:1px solid var(--line)}
 .st:last-child{border-bottom:0}
@@ -28,8 +36,18 @@ margin-top:10px;max-height:140px;overflow:auto}
 .note{color:var(--mut);font-size:11px;margin-top:8px}
 </style></head>
 <body>
-<h1>Cheaper <span class="amber">— adaptive model routing</span></h1>
-<div class="sub">Triage cheap, escalate only when it counts.</div>
+<div class="hdr">
+  <div>
+    <h1>Cheaper <span class="amber">— adaptive model routing</span></h1>
+    <div class="sub" style="margin-bottom:0">Triage cheap, escalate only when it counts.</div>
+  </div>
+  <div style="display:flex;align-items:center">
+    <span id="tier-badge" class="badge" hidden></span>
+    <button id="upgrade-btn" class="primary" hidden>Upgrade</button>
+  </div>
+</div>
+<div id="pitch" class="pitch" hidden></div>
+<div style="height:16px"></div>
 
 <h2>Setup</h2>
 <div class="card">
@@ -66,6 +84,17 @@ margin-top:10px;max-height:140px;overflow:auto}
     <button id="peek-run" class="primary">Run peek</button>
   </div>
   <div id="peek-out"><div class="off" style="margin-top:16px">Scan your history to see what routing would have saved.</div></div>
+</div>
+
+<h2 id="account">Account</h2>
+<div class="card">
+  <div id="account-out"><div class="no">Loading account…</div></div>
+  <div class="btns" id="account-btns" style="margin-top:10px"></div>
+  <div id="fee-card"></div>
+  <div class="note">Your savings figures are computed on this machine from your local chat logs
+    and are never uploaded. The only network request this card makes is a read-only fetch of your
+    subscription status from Own a Square. Payment is handled on the Own a Square web checkout &mdash;
+    this app never sees card details.</div>
 </div>
 
 <script>
@@ -132,11 +161,107 @@ function renderPeek(r){
 async function runPeek(){
   $('peek-run').disabled=true; const old=$('peek-run').textContent; $('peek-run').textContent='Scanning…';
   $('peek-out').innerHTML='<div class="off" style="margin-top:16px">Scanning your history…</div>';
-  try{ renderPeek(await window.cheaper.peek({ sinceDays:+$('peek-days').value||0, limit:5 })); }
+  try{
+    const days = +$('peek-days').value||0;
+    const r = await window.cheaper.peek({ sinceDays:days, limit:5 });
+    renderPeek(r);
+    if(r && !r.error){ LAST_PEEK = { totals:r.totals||{}, sinceDays:days }; renderAll(); }
+  }
   catch(e){ $('peek-out').innerHTML='<div class="off">'+esc(String(e))+'</div>'; }
   finally{ $('peek-run').disabled=false; $('peek-run').textContent=old; }
 }
 $('peek-run').onclick = runPeek;
+
+// --- model-family pills (gateway-driven; falls back to the three Claude tiers) ---
+const KNOWN_TIERS = ['haiku','sonnet','opus'];
+let FAMILIES = {};
+const hex = (c)=> /^#[0-9a-f]{6}$/i.test(String(c||'')) ? c : '';
+// `families` shape is ASSUMED: { <tierKey>: { label?, bg?, fg? } }. Colours are
+// accepted only as #rrggbb, and the class name only ever comes from a fixed list,
+// so gateway data can never inject markup or CSS.
+function tierPill(key){
+  const f = (FAMILIES && FAMILIES[key]) || {};
+  const cls = KNOWN_TIERS.includes(key) ? key : 'fam';
+  const bg = hex(f.bg), fg = hex(f.fg);
+  const style = (bg||fg) ? ` style="${bg?'background:'+bg+';':''}${fg?'color:'+fg:''}"` : '';
+  return `<span class="pill ${cls}"${style}>${esc(f.label||key)}</span>`;
+}
+
+// --- account / subscription / savings-vs-fee ---
+let ACCT = null, LAST_PEEK = null, celebrateTimer = null;
+const cap = (t)=> t ? t.charAt(0).toUpperCase()+t.slice(1) : '';
+function renderHeader(a, cmp){
+  const paid = a && a.signedIn && a.tier!=='free';
+  const badge = $('tier-badge');
+  badge.hidden = !(a && a.signedIn);
+  badge.className = 'badge' + (paid?' paid':'');
+  badge.textContent = a && a.signedIn ? cap(a.tier) : '';
+  const celebrating = a && a.celebrateUntil > Date.now();
+  if(celebrating){
+    badge.textContent = '🎉 ' + cap(a.tier) + ' is active';
+    clearTimeout(celebrateTimer);
+    celebrateTimer = setTimeout(()=>renderAll(), a.celebrateUntil-Date.now()+50);
+  }
+  const up = $('upgrade-btn');
+  up.hidden = !(a && a.signedIn && a.tier==='free');
+  const pitch = $('pitch');
+  const p = cmp && cmp.pitch;
+  if(a && a.tier==='free' && p){
+    pitch.hidden=false;
+    pitch.textContent = `Adaptive routing could have saved you ${money(p.monthly)} a month (estimate).`
+      + (p.paysForItself ? ` A $${p.saverFee} Saver plan would have paid for itself.` : '');
+  } else { pitch.hidden=true; pitch.textContent=''; }
+}
+function renderFee(cmp){
+  if(!cmp || cmp.monthly==null){
+    $('fee-card').innerHTML = '<div class="note">Run the savings peek above to compare your estimated monthly savings with your plan.</div>';
+    return;
+  }
+  const netCls = cmp.net==null ? '' : cmp.net>=0 ? 'pos' : 'neg';
+  let sub = '';
+  if(cmp.paid) sub = cmp.net>=0 ? `You are net positive by ${money(cmp.net)} this month.`
+    : `Estimated savings are ${money(-cmp.net)} short of your plan this month.`;
+  else if(cmp.pitch) sub = `Adaptive routing could have saved you ${money(cmp.pitch.monthly)} a month.`
+    + (cmp.pitch.paysForItself ? ` A $${cmp.pitch.saverFee} Saver plan would have paid for itself.` : '');
+  $('fee-card').innerHTML = `
+    <div class="cmp">
+      <div class="card"><div class="k">Est. monthly savings</div><div class="v amber">${money(cmp.monthly)}</div></div>
+      <div class="card"><div class="k">Plan fee</div><div class="v" style="color:var(--mut)">${cmp.paid?money(cmp.fee):'$0.00'}</div></div>
+      <div class="card"><div class="k">Net</div><div class="v ${netCls}">${cmp.paid?money(cmp.net):'—'}</div></div>
+    </div>${sub?`<div class="note" style="font-size:12px">${esc(sub)}</div>`:''}`;
+}
+function renderAccount(a){
+  const btns = $('account-btns'); btns.innerHTML='';
+  const add=(id,label,fn,cls)=>{ const b=document.createElement('button'); b.id=id; b.textContent=label; if(cls) b.className=cls; b.onclick=fn; btns.appendChild(b); };
+  if(!a || !a.signedIn){
+    $('account-out').innerHTML = a && a.signInPending
+      ? '<div class="no">Finish signing in in your browser…'+(a.signInPending.userCode?' Code: <b>'+esc(a.signInPending.userCode)+'</b>':'')+'</div>'
+      : '<div class="no">Not signed in. Free-tier analytics work without an account.</div>';
+    if(!(a && a.signInPending)) add('signin-btn','Sign in', async()=>{ await window.cheaper.account('signin'); renderAll(); }, 'primary');
+    return;
+  }
+  const sub = a.subscription;
+  $('account-out').innerHTML =
+    `<div class="st"><span>Email</span><span>${esc(a.email)}</span></div>
+     <div class="st"><span>Plan</span><span class="${a.tier!=='free'?'amber':''}">${esc(cap(a.tier))}</span></div>
+     ${sub&&sub.renewsAt?`<div class="st"><span>Renews</span><span>${esc(new Date(sub.renewsAt).toLocaleDateString())}</span></div>`:''}
+     ${a.persisted===false?'<div class="note">Keychain unavailable: you will need to sign in again after restarting.</div>':''}`;
+  if(a.tier==='free') add('account-upgrade','Upgrade to Saver', ()=>window.cheaper.upgrade(), 'primary');
+  if(a.upgradePollTimedOut) add('sub-refresh','Refresh subscription', async()=>{ await window.cheaper.subscription({refresh:true}); renderAll(); });
+  add('signout-btn','Sign out', async()=>{ await window.cheaper.account('clear'); renderAll(); }, 'danger');
+}
+async function renderAll(){
+  if(!window.cheaper || !window.cheaper.subscription){ return; } // older preload: leave the page as it was
+  try{
+    const r = await window.cheaper.subscription({ peek: LAST_PEEK || undefined });
+    ACCT = r.account;
+    renderHeader(r.account, r.comparison);
+    renderAccount(r.account);
+    renderFee(r.comparison);
+  }catch(e){ $('account-out').innerHTML='<div class="no">'+esc(String(e))+'</div>'; }
+}
+if(window.cheaper && window.cheaper.upgrade) $('upgrade-btn').onclick = ()=>window.cheaper.upgrade();
+if(window.cheaper && window.cheaper.onChanged) window.cheaper.onChanged(renderAll);
 
 async function tick(){
   try{
@@ -147,17 +272,27 @@ async function tick(){
       headers: TOKEN ? { 'x-cheaper-token': TOKEN } : {},
     })).json();
     const t = m.by_tier||{}; const n=k=>(t[k]&&t[k].count)||0;
+    FAMILIES = (m.families && typeof m.families==='object') ? m.families : {};
+    // Old gateway shape (only haiku/sonnet/opus, or nothing yet): keep the original
+    // H / S / O card exactly. Any other key means a newer gateway is reporting more
+    // vendor families, so render whatever it sends instead of hard-coding three.
+    const keys = Object.keys(t);
+    const legacy = keys.every(k=>KNOWN_TIERS.includes(k));
+    const tierCard = legacy
+      ? `<div class="card"><div class="k">H / S / O</div><div class="v">${n('haiku')} / ${n('sonnet')} / ${n('opus')}</div></div>`
+      : `<div class="card"><div class="k">By model family</div><div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">
+          ${keys.map(k=>`${tierPill(k)} <span style="margin-right:6px">${esc((t[k]&&t[k].count)||0)}</span>`).join('')}</div></div>`;
     $('app').innerHTML = `
       <div class="grid">
         <div class="card"><div class="k">Total routed</div><div class="v">${m.total}</div></div>
         <div class="card"><div class="k">Downgrade rate</div><div class="v amber">${m.downgrade_rate}%</div></div>
         <div class="card"><div class="k">Est. savings</div><div class="v amber">${m.est_savings_pct}%</div></div>
-        <div class="card"><div class="k">H / S / O</div><div class="v">${n('haiku')} / ${n('sonnet')} / ${n('opus')}</div></div>
+        ${tierCard}
       </div>
       <div class="card"><div class="k" style="margin-bottom:6px">Recent</div>
         ${(m.recent||[]).slice(0,8).map(r=>`<div class="row">
-          <span class="pill ${r.tier}">${r.tier}</span>
-          <span style="color:var(--mut);flex:1;margin:0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${r.reason||''}</span>
+          ${tierPill(r.tier)}
+          <span style="color:var(--mut);flex:1;margin:0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.reason||'')}</span>
           <span style="color:var(--mut)">${new Date(r.ts*1000).toLocaleTimeString()}</span>
         </div>`).join('')||'<div class="off">No traffic yet.</div>'}
       </div>`;
@@ -169,6 +304,7 @@ async function tick(){
 (async function init(){
   try{ if(window.cheaper) PORT = await window.cheaper.port(); }catch(e){}
   await refresh();
+  renderAll();
   tick(); setInterval(tick, 3000);
 })();
 </script>

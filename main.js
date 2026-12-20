@@ -3,7 +3,7 @@
 // (skill + agents + hook + plugin + gateway + `cheaper` CLI) and a live monitor.
 // Cross-platform (macOS menu bar / Windows & Linux tray). Build signed installers
 // with `npm run dist` on each OS.
-const { app, Tray, Menu, BrowserWindow, nativeImage, shell, ipcMain, dialog } = require('electron');
+const { app, Tray, Menu, BrowserWindow, nativeImage, shell, ipcMain, dialog, Notification } = require('electron');
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
@@ -14,6 +14,8 @@ const { spawn, spawnSync } = require('child_process');
 // (npm start / electron .) there is no packaged resources dir and no
 // app-update.yml, so every autoUpdater call below is gated on app.isPackaged.
 const { autoUpdater } = require('electron-updater');
+// Account session + subscription client (keytar-backed; see src/account.js).
+const account = require('./src/account');
 
 const PORT = process.env.CHEAPER_PORT || '8787';
 let tray = null;
@@ -66,7 +68,7 @@ let pendingDeepLink = null;
 // True once loadDashboard() has actually landed the window on the live
 // gateway-served /dashboard page (not the splash screen, not the error page).
 let dashboardReady = false;
-const DEEP_LINK_TABS = ['dashboard', 'reports', 'logs', 'monitor'];
+const DEEP_LINK_TABS = ['dashboard', 'reports', 'logs', 'monitor', 'account'];
 
 // Parse + allowlist a `cheaper://<tab>` URL and route it via the dashboard's own
 // hash router. Never interpolate anything but the allowlisted tab name into
@@ -487,6 +489,8 @@ function refreshMenu() {
   const up = isGatewayUp();
   const updateItem = updateMenuItem();
   tray.setContextMenu(Menu.buildFromTemplate([
+    ...accountMenuItems(),
+    { type: 'separator' },
     { label: up ? 'Gateway: running' : 'Gateway: stopped', enabled: false },
     { type: 'separator' },
     { label: 'Open Cheaper…', click: showWindow },
@@ -593,6 +597,179 @@ async function doUninstall() {
   return r;
 }
 
+// --- account / subscription -------------------------------------------------
+//
+// The keychain-backed session and every network call live in src/account.js. This
+// block is only the main-process glue: the in-memory copy of the session, the tray
+// rows, the sign-in and upgrade polls, and the IPC handlers below. The renderer
+// only ever receives accountView() -- never a token.
+let acctSession = null;         // full session (tokens included); main process ONLY
+let acctInfo = { subscription: null, celebrateUntil: 0, upgradePollTimedOut: false, signInPending: null };
+let upgradePoll = null;         // { timer, deadline }
+let signInPoll = null;
+let acctRevalidate = null;
+
+function accountView() {
+  const v = account.publicView(acctSession);
+  return {
+    signedIn: !!v,
+    ...(v || {}),
+    tier: v ? v.tier : 'free',
+    persisted: account.isPersisted(),
+    celebrateUntil: acctInfo.celebrateUntil,
+    upgradePollTimedOut: acctInfo.upgradePollTimedOut,
+    signInPending: acctInfo.signInPending,
+    subscription: acctInfo.subscription,
+  };
+}
+
+function setSession(s) { acctSession = s || null; if (!s) acctInfo.subscription = null; notifyChanged(); }
+
+const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+
+// Tray rows. Signed out: one way in. Signed in: who, which plan, and -- on the free
+// plan only -- the upgrade. Free gets "Upgrade to Saver"; paid tiers manage on the web.
+function accountMenuItems() {
+  if (!acctSession) {
+    return [
+      { label: acctInfo.signInPending ? 'Waiting for sign-in in your browser…' : 'Sign in…', enabled: !acctInfo.signInPending, click: () => beginSignIn() },
+    ];
+  }
+  const tier = acctSession.tier;
+  const items = [
+    { label: acctSession.email, enabled: false },
+    { label: tier === 'free' ? 'Plan: Free' : `Plan: ${cap(tier)}`, enabled: false },
+  ];
+  if (tier === 'free') items.push({ label: 'Upgrade to Saver', click: () => beginUpgrade() });
+  else items.push({ label: 'Account…', click: () => handleDeepLink('cheaper://account') });
+  items.push({ label: 'Sign out', click: () => signOut() });
+  return items;
+}
+
+function openExternalHttps(url) {
+  // account.js already restricts what it builds; this is the last gate before the OS.
+  if (typeof url === 'string' && (/^https:\/\//.test(url) || /^http:\/\/(localhost|127\.0\.0\.1)(:|\/)/.test(url))) shell.openExternal(url);
+}
+
+async function signOut() {
+  stopPolls();
+  await account.clearSession();
+  acctInfo = { subscription: null, celebrateUntil: 0, upgradePollTimedOut: false, signInPending: null };
+  setSession(null);
+}
+
+function stopPolls() {
+  if (upgradePoll) { clearInterval(upgradePoll.timer); upgradePoll = null; }
+  if (signInPoll) { clearInterval(signInPoll); signInPoll = null; }
+  acctInfo.signInPending = null;
+}
+
+function notify(title, body) {
+  try { if (Notification.isSupported()) new Notification({ title, body }).show(); } catch { /* cosmetic */ }
+}
+
+// Device-code sign-in: open the verification page, poll until approved/denied/expired.
+async function beginSignIn() {
+  if (signInPoll || acctInfo.signInPending) return { ok: false, reason: 'in-progress' };
+  const d = await account.startDeviceSignIn();
+  if (d.error) {
+    dialog.showMessageBox({ type: 'info', message: 'Could not start sign-in', detail: 'Cheaper could not reach the account service (' + d.error + '). Try again in a moment.' });
+    return { ok: false, reason: d.error };
+  }
+  acctInfo.signInPending = { userCode: d.userCode || null };
+  notifyChanged();
+  openExternalHttps(d.verificationUrl);
+  const deadline = Date.now() + d.expiresIn * 1000;
+  let busy = false;
+  signInPoll = setInterval(async () => {
+    if (busy) return; busy = true;
+    try {
+      const r = await account.pollDeviceSignIn(d.deviceCode);
+      if (r.status === 'approved') { stopPolls(); setSession(r.session); refreshSubscription(); return; }
+      if (r.status === 'denied' || Date.now() >= deadline) { stopPolls(); notifyChanged(); }
+    } finally { busy = false; }
+  }, d.interval * 1000);
+  return { ok: true };
+}
+
+async function refreshSubscription() {
+  const r = await account.fetchSubscription();
+  if (r.error === 'unauthorized') {
+    const rr = await account.refreshSession(acctSession);
+    if (rr.cleared) { setSession(null); return r; }
+    if (rr.session) acctSession = rr.session;
+    return r;
+  }
+  if (r.subscription && acctSession) {
+    acctInfo.subscription = r.subscription;
+    if (r.subscription.tier !== acctSession.tier) {
+      const next = { ...acctSession, tier: r.subscription.tier };
+      await account.saveSession(next);
+      acctSession = next;
+    }
+    notifyChanged();
+  }
+  return r;
+}
+
+// Upgrade: open the Own a Square checkout in the OS browser (no card data ever
+// renders in Electron), then poll the subscription read-only every 5s for up to 2
+// minutes. We cannot observe the external browser closing, so polling starts on click.
+function beginUpgrade() {
+  if (!acctSession) return { ok: false, reason: 'signed-out' };
+  let url;
+  try { url = account.buildCheckoutUrl(acctSession.accountId, 'saver'); }
+  catch (e) { return { ok: false, reason: String((e && e.message) || e) }; }
+  openExternalHttps(url);
+  startUpgradePoll();
+  return { ok: true };
+}
+
+function startUpgradePoll() {
+  if (upgradePoll) { clearInterval(upgradePoll.timer); upgradePoll = null; }
+  acctInfo.upgradePollTimedOut = false;
+  const startTier = acctSession ? acctSession.tier : 'free';
+  const deadline = Date.now() + 120000;
+  let busy = false;
+  const timer = setInterval(async () => {
+    if (busy) return; busy = true;
+    try {
+      const r = await refreshSubscription();
+      if (!acctSession) { stopPolls(); return; }
+      if (r && r.subscription && r.subscription.tier !== startTier && r.subscription.tier !== 'free') {
+        clearInterval(timer); upgradePoll = null;
+        acctInfo.celebrateUntil = Date.now() + 10000;
+        notify('Cheaper ' + cap(acctSession.tier) + ' is active', 'Your plan was upgraded.');
+        notifyChanged();
+        return;
+      }
+      if (Date.now() >= deadline) {
+        clearInterval(timer); upgradePoll = null;
+        acctInfo.upgradePollTimedOut = true;
+        notifyChanged();
+      }
+    } finally { busy = false; }
+  }, 5000);
+  upgradePoll = { timer, deadline };
+}
+
+// App launch: restore the keychain session; refresh it if it expired; then
+// re-validate every 24h. A definitive rejection logs the user out (account.js clears
+// the keychain entry); a transient failure keeps the stored login.
+async function initAccount() {
+  try {
+    const s = await account.freshSession();
+    if (s) { acctSession = s; notifyChanged(); refreshSubscription(); }
+  } catch { /* a keychain problem must never stop the app starting */ }
+  acctRevalidate = setInterval(async () => {
+    try {
+      const r = await account.refreshSession(acctSession);
+      if (r.cleared) setSession(null);
+      else if (r.session) { acctSession = r.session; refreshSubscription(); }
+    } catch { /* retry in 24h */ }
+  }, 24 * 60 * 60 * 1000);
+}
+
 // --- IPC -------------------------------------------------------------------
 
 ipcMain.handle('cheaper:status', () => readStatus());
@@ -606,6 +783,31 @@ ipcMain.handle('cheaper:port', () => PORT);
 // x-cheaper-token header, since /metrics is one of the gated routes.
 ipcMain.handle('cheaper:token', () => dashToken());
 ipcMain.handle('cheaper:save-pdf', () => savePdfReport());
+
+// Account IPC. Every handler returns accountView() or a plain result object; the
+// renderer never receives a token, and an unknown action does nothing.
+ipcMain.handle('account:load', () => accountView());
+ipcMain.handle('account:refresh', async () => {
+  if (!acctSession) return accountView();
+  const r = await account.refreshSession(acctSession);
+  if (r.cleared) setSession(null); else if (r.session) { acctSession = r.session; notifyChanged(); }
+  return accountView();
+});
+ipcMain.handle('account:clear', async () => { await signOut(); return accountView(); });
+ipcMain.handle('account:signin', () => beginSignIn());
+ipcMain.handle('account:subscription', async (_e, opts) => {
+  const o = opts || {};
+  if (o.refresh && acctSession) await refreshSubscription();
+  const sub = acctInfo.subscription;
+  const comparison = o.peek
+    ? account.computeComparison({
+        totals: o.peek.totals, sinceDays: o.peek.sinceDays,
+        tier: acctSession ? acctSession.tier : 'free', feeOverride: sub ? sub.priceMonthly : null,
+      })
+    : null;
+  return { account: accountView(), subscription: sub, comparison };
+});
+ipcMain.handle('account:upgrade', () => beginUpgrade());
 
 // Savings peek: the self-contained peek engine ships inside the bundled CLI, so
 // it runs in-process here (read-only, fast) and returns the same report the
@@ -664,6 +866,7 @@ app.whenReady().then(() => {
   if (coldStartLink) handleDeepLink(coldStartLink);
   refreshPeek();
   setInterval(refreshPeek, 180000);
+  initAccount();
   initAutoUpdater();
   if (process.platform === 'darwin' && app.dock) app.dock.hide();
 });
@@ -671,4 +874,4 @@ app.whenReady().then(() => {
 app.on('window-all-closed', (e) => e.preventDefault()); // stay in the menu bar/tray
 // Stop the gateway on EVERY quit path (Cmd+Q / app menu / OS shutdown), not just the
 // tray item, so uvicorn isn't orphaned holding the port.
-app.on('before-quit', () => stopGateway());
+app.on('before-quit', () => { stopPolls(); if (acctRevalidate) clearInterval(acctRevalidate); stopGateway(); });

@@ -110,6 +110,9 @@ jobs:
           echo "bundling CLI version $(node -p "require('../cheaper-app/cli/package.json').version")"
       - name: Install dependencies
         run: npm install
+      - name: Run checks (deep link, workflow, account/paid-tier)
+        # Node-only and fast; fails the lane BEFORE a multi-minute signed build starts.
+        run: npm test
       - name: Install Trusted Signing CLI (Windows)
         if: matrix.os == 'windows-latest' && env.HAS_AZURE_SIGNING == 'true'
         run: cargo install trusted-signing-cli

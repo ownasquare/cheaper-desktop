@@ -22,6 +22,20 @@ Release, and uploads to Cloudflare R2 (dl.cheaper.app) via `.github/workflows/re
 > **Local dev before `cheaper` is on npm:** `cd ../cheaper-app/cli && npm link`,
 > then `npm link cheaper` here.
 
+## Account & paid tier
+
+The tray has an Account section (sign in, plan, **Upgrade to Saver**, sign out) and the
+dashboard shows a tier badge and a savings-versus-fee card. Payment is never handled in
+this app: Upgrade opens the Own a Square checkout in your browser and the app only reads
+the resulting subscription. Tokens live in the OS keychain (`keytar`) and never reach the
+renderer. Free-tier analytics are unchanged. Set `CHEAPER_ACCOUNT_API` to point at another
+API base (https, or http on localhost). Design notes, the assumed API contract and what is
+unverified: `docs/paid-tier/2026-12-20-desktop-paid-tier.md`.
+
+```bash
+node scripts/check-account.js && node scripts/test-account.js && node scripts/test-main-account.js
+```
+
 ## macOS: running the dev app
 
 Electron ships an ad-hoc-signed binary whose notarization Apple periodically

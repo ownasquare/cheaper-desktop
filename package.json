@@ -1,7 +1,7 @@
 {
   "name": "cheaper-desktop",
   "version": "0.4.1",
-  "description": "Cheaper — menu-bar app: start/stop the routing gateway and watch live savings.",
+  "description": "Cheaper \u2014 menu-bar app: start/stop the routing gateway and watch live savings.",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
@@ -19,7 +19,10 @@
     "predist:linux": "node scripts/verify-bundle.js",
     "check:deeplink": "node scripts/check-deeplink.js",
     "check:workflows": "node scripts/check-workflows.js",
-    "test": "node scripts/check-deeplink.js && node scripts/check-workflows.js"
+    "test": "node scripts/check-deeplink.js && node scripts/check-workflows.js && node scripts/check-account.js && node scripts/test-account.js && node scripts/test-main-account.js",
+    "check:account": "node scripts/check-account.js",
+    "test:account": "node scripts/test-account.js",
+    "test:main-account": "node scripts/test-main-account.js"
   },
   "devDependencies": {
     "@electron/notarize": "^2.5.0",
@@ -28,7 +31,8 @@
   },
   "dependencies": {
     "cheaper": "file:../cheaper-app/cli",
-    "electron-updater": "^6.3.9"
+    "electron-updater": "^6.3.9",
+    "keytar": "^7.9.0"
   },
   "build": {
     "appId": "com.beladed.cheaper",
@@ -40,6 +44,7 @@
     "files": [
       "main.js",
       "preload.js",
+      "src/**",
       "renderer/**",
       "assets/**"
     ],

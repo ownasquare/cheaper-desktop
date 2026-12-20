@@ -35,7 +35,10 @@ const checks = [
     /setAsDefaultProtocolClient\(\s*['"]cheaper['"]/.test(main)],
   ['cold-start process.argv scan', /process\.argv[\s\S]{0,300}cheaper:\/\//.test(main)],
   ['the routed tab is ALLOWLISTED before it reaches executeJavaScript',
-    /\[\s*['"]dashboard['"]\s*,\s*['"]reports['"]\s*,\s*['"]logs['"]\s*,\s*['"]monitor['"]\s*\]/.test(main)],
+    /\[\s*['"]dashboard['"]\s*,\s*['"]reports['"]\s*,\s*['"]logs['"]\s*,\s*['"]monitor['"]\s*,\s*['"]account['"]\s*\]/.test(main)],
+  ['the `account` tab is allowlisted (cheaper://account) AND the renderer has an #account anchor',
+    /DEEP_LINK_TABS = \[[^\]]*['"]account['"]/.test(main)
+      && /id="account"/.test(read('renderer/index.html'))],
   ['a pendingDeepLink queue covers the cold-start race',
     /pendingDeepLink/.test(main)],
   ['the dashboard URL carries the gateway token from ~/.cheaper/dash.token',
