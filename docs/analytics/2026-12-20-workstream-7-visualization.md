@@ -1,0 +1,117 @@
+# Workstream 7 — savings-versus-cost visualizations
+
+**Date:** 2026-12-20 · **Branch:** `wt/analytics-viz` (cut from `fix/desktop-paid-tier` @ `e85c5c2`)
+**Surface:** `src/analytics.js`, `renderer/analytics.{js,css}`, `renderer/index.html`, `main.js`, `preload.js`
+**Tests:** `scripts/test-analytics.js` (`npm run test:analytics`, also chained into `npm test`)
+
+## Why
+
+The dashboard showed savings as one percentage and one dollar figure. A user could not see *which
+model* produced *which dollar*, or the gap between what was spent and what the ceiling model would
+have cost. Every chart here answers one question in under two seconds — **what did I pay, what would
+I have paid, what is the gap** — and the gap is always the amber hero. Plain div bars, no charting
+dependency, the existing dark tokens.
+
+## What shipped, by commit
+
+| # | Visualization | Needs the gateway route? |
+|---|---|---|
+| 1 | **Model savings waterfall** (this doc's first section) | yes — `waterfall` |
+| 2 | Reasoning-level comparison | yes — `effortBreakdown` |
+| 3 | Savings-peek mini bars + micro bars | **no** — existing peek data |
+| 4 | Tier-migration readiness card (paid only) | yes — `tierReadiness` |
+
+## Architecture
+
+```
+gateway /analytics/v1 ──(x-cheaper-token header, 2.5s timeout, 1 MB cap)──▶ main.js gatewayGetJson
+      └▶ src/analytics.js  normalize() → *View() → createPresenter().hold()   (pure, node-testable)
+            └▶ IPC analytics:get ──▶ preload window.cheaper.analytics() ──▶ renderer/analytics.js (prints only)
+```
+
+* The renderer does **no arithmetic**: widths are percentages computed in `src/analytics.js`; the
+  renderer clamps them to 0..100 again as defence, and escapes every gateway string.
+* **Cache:** the first call waits for one fetch; afterwards `snapshot()` answers from the cached copy
+  and refreshes in the background (TTL 2.5 s, one in-flight request). A dead or slow gateway never
+  blocks the dashboard; after a good fetch a later failure keeps the last charts and marks them stale.
+* **5 % rule:** the 3 s poll updates the numbers, but a bar's geometry is held and the bars re-animate
+  only when the data behind them moved by more than 5 % (and more than half a cent). Bars animate in
+  over 300 ms with a 50 ms stagger per row (`--i`), and not at all under `prefers-reduced-motion`.
+
+## The data contract — ASSUMED, not verified
+
+`/analytics/v1` **does not exist in the gateway yet** (`cheaper-app`, `cli/assets/gateway/app/app.py`
+has `/metrics /peek /logs /report /dashboard /api/v1/*` only). Desktop validates every field and shows an
+explicit state instead of a half-drawn chart: `gateway-old` (404), `unauthorized` (401/403),
+`gateway-down`, `bad-shape`, and per list `unavailable` (key absent) vs `empty` (key present, `[]`).
+
+```jsonc
+{
+  "waterfall":       [{ "modelId", "vendorFamily", "actualCost", "counterfactualCost", "savings",
+                         "topEffortLevel" /* string|null */, "topSaving" /* number|null */ }],
+  "effortBreakdown": [{ "vendorFamily", "effortLevel" /* null = vendor has no effort knob */, "spend", "savings", "callCount" }],
+  "harnessPeek":     [ /* accepted, unused: 7.5 renders from the local peek result */ ],
+  "tierReadiness":   [{ "vendorFamily", "fromTier", "toTier", "readyPercent" /* 0..100 */ }]
+}
+```
+
+Costs are the evidence: `savings` is recomputed as `counterfactualCost − actualCost`, and a record
+whose own `savings` disagrees by more than half a cent is flagged ("recomputed from the costs").
+
+### What the gateway can and cannot supply today (read, not inferred)
+
+* **Waterfall — can.** `decisions` rows carry served model, requested model and tokens, and
+  `Metrics.logs` already prices both legs (`original_cost` / `actual_cost`). `/api/v1/reports/breakdown?dim=served`
+  groups by served model but has no vendor-family or effort dimension.
+* **Effort — only partly.** The table stores `requested_effort`: what the **caller asked for**, recorded
+  before any injection, and `metrics.normalize_effort` **folds `xhigh`/`max` into `high`** at write time.
+  The effort the router *applied* (xai opt-in injection, `x-router-effort`) is **not persisted**. So the
+  gateway cannot today report xhigh, nor the router's own effort decisions. The chart is therefore
+  labelled by what the data is (requested effort) and renders whatever levels the gateway sends.
+* **Tier readiness — cannot.** No readiness score exists in the gateway; `fingerprints_{grok,meta,mistral}`
+  are static capability tables. The card renders an explicit "not available yet" state until the gateway
+  sends `tierReadiness`. No percentage is ever invented client-side.
+
+These three are a gateway-side task (the route + an effort-applied column + a readiness score); they are
+not done here.
+
+## Waterfall (commit 1)
+
+One horizontal bar per vendor family, label **above** the bar so it reads at 222 px. Three layers in one
+percent frame: the dim **track** is the ceiling (what you would have paid), **slate** is what you paid,
+**amber** is the gap. An escalation (paid more than the ceiling) draws **red** overshoot and says
+“−$0.20 extra”, never “saved”. All bars share one scale, so $50 looks bigger than $5. Under each bar: the
+model + effort level with the largest single saving (`claude-sonnet-4-5 · high · $7.90 saved`) — shown only
+when that saving is positive. Families are ordered by dollars saved.
+
+Decision: the spec's example reads `gpt-5.1-codex-medium · $1.40 saved`; effort is joined with ` · `
+instead, because appending it to a model ID would fabricate IDs (`claude-sonnet-4-5-high`).
+
+## Validation
+
+* `node scripts/test-analytics.js` — 40 behavioural tests (contract validation, geometry reconciliation,
+  ordering, escalation, 5 % presenter rule, client cache/TTL/in-flight/failure states, HTML escaping, clamp).
+* **Mutation checks** (revert-and-restore, source diffed back to the original after each): TTL ignored,
+  5 % → 50 %, `>` → `>=`, sort flipped, top-saving comparison flipped, 404 mapping, record cap removed,
+  escaping removed, clamp removed, stagger index removed, “extra” label removed, entry-class release removed,
+  DOM-skip removed — each turned its named test red. One mutant (`saved` not zeroed on an escalation) was
+  *equivalent* (the 0..100 clamp already zeroes a negative) and is not a test gap.
+* **Rendered check** in a browser against a harness page (not Electron): the card is 222 px wide, bar 196 px,
+  slate 57 px + amber 139 px = 196 px for a $6.20 / $21.40 row; 375 px shows labels above bars. The
+  built-in browser pane freezes CSS transitions in its first frames, so settled geometry was read back with
+  `getBoundingClientRect` rather than from the early screenshot.
+
+**Not verified:** a real gateway (none serves the route), Electron itself (`node_modules` is not installed
+here), the live 3 s poll inside the app, and dark/light variants (the dashboard is dark-only).
+
+## Integration notes for the next person
+
+* **`renderer/index.html` is not what the window loads at `e85c5c2`.** `main.js` `showWindow()` →
+  `loadDashboard()` → `loadURLWithToken(dashUrl())` loads the gateway-served `/dashboard`; there is no
+  `loadFile`. I found no code path that loads `renderer/index.html`. Workstreams 1–6 and this one both build
+  on that file, so they are invisible to users until a decision is made about which surface the window shows.
+* Workstreams 1–6 were uncommitted in the main checkout (another session) when this was built, so this
+  branch touches `main.js`, `preload.js`, `package.json` and `renderer/index.html` in small separate hunks and
+  adds everything else as new files. `package.json` `test` gains `&& node scripts/test-analytics.js`, which will
+  conflict textually with their `test` line — keep both.
+* `package.json` `build.files` gains `src/**` (required: `main.js` now requires `./src/analytics`).

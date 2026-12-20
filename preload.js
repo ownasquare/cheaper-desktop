@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld('cheaper', {
   // Local, read-only savings estimate over existing harness chat logs.
   peek: (opts) => ipcRenderer.invoke('peek:scan', opts || {}),
   openExternal: (url) => ipcRenderer.invoke('open:external', url),
+  // Savings analytics view-models (waterfall etc.), already validated + formatted in main.
+  analytics: () => ipcRenderer.invoke('analytics:get'),
   // main -> renderer: state changed (install/uninstall/gateway toggled)
   onChanged: (cb) => ipcRenderer.on('cheaper:changed', () => cb()),
 

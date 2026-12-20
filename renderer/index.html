@@ -34,7 +34,9 @@ button.danger{color:var(--red)}
 .log{white-space:pre-wrap;font:11.5px/1.45 ui-monospace,Menlo,Consolas,monospace;color:var(--mut);
 margin-top:10px;max-height:140px;overflow:auto}
 .note{color:var(--mut);font-size:11px;margin-top:8px}
-</style></head>
+</style>
+<link rel="stylesheet" href="analytics.css">
+</head>
 <body>
 <div class="hdr">
   <div>
@@ -69,6 +71,11 @@ margin-top:10px;max-height:140px;overflow:auto}
   <button id="gw-stop">Stop gateway</button>
 </div>
 <div id="app"><div class="off">Connecting to the gateway…</div></div>
+
+<h2>Savings analytics</h2>
+<div class="viz">
+  <div class="card" id="viz-waterfall"><div class="off vmsg">Loading…</div></div>
+</div>
 
 <h2>Savings peek</h2>
 <div class="card">
@@ -311,4 +318,5 @@ async function tick(){
   tick(); setInterval(tick, 3000);
 })();
 </script>
+<script src="analytics.js"></script>
 </body></html>

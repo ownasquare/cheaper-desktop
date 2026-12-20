@@ -19,10 +19,11 @@
     "predist:linux": "node scripts/verify-bundle.js",
     "check:deeplink": "node scripts/check-deeplink.js",
     "check:workflows": "node scripts/check-workflows.js",
-    "test": "node scripts/check-deeplink.js && node scripts/check-workflows.js && node scripts/check-account.js && node scripts/test-account.js && node scripts/test-main-account.js",
+    "test": "node scripts/check-deeplink.js && node scripts/check-workflows.js && node scripts/check-account.js && node scripts/test-account.js && node scripts/test-main-account.js && node scripts/test-analytics.js",
     "check:account": "node scripts/check-account.js",
     "test:account": "node scripts/test-account.js",
-    "test:main-account": "node scripts/test-main-account.js"
+    "test:main-account": "node scripts/test-main-account.js",
+    "test:analytics": "node scripts/test-analytics.js"
   },
   "devDependencies": {
     "@electron/notarize": "^2.5.0",
