@@ -73,6 +73,24 @@
     return head(title) + body + (view.note ? '<div class="note">' + esc(view.note) + '</div>' : '');
   }
 
+  // ---- tier migration readiness ---------------------------------------------------
+  function readinessHtml(view) {
+    const title = 'Tier migration readiness';
+    if (!view || view.state !== 'ok') return message(title, (view && view.message) || 'Loading…');
+    const pills = view.pills.map((p) => '<span class="rpill" style="--p:' + pc(p.fill) + '" title="' + esc(p.text) + '">' + esc(p.text) + '</span>').join('');
+    return head(title) + '<div class="vsub" style="white-space:normal;margin:0 0 8px">Share of your current traffic that could drop one tier.</div>'
+      + '<div class="pills">' + pills + '</div>' + (view.note ? '<div class="note">' + esc(view.note) + '</div>' : '');
+  }
+  // Sits beside the savings-versus-fee card when that card exists (Workstream 4); otherwise
+  // it stays in the analytics grid. Moved once, never recreated.
+  function placeReadiness(doc) {
+    const el = doc.getElementById('viz-readiness'), fee = doc.getElementById('fee-card');
+    if (el && fee && fee.parentNode && el.previousElementSibling !== fee) {
+      el.style.marginTop = '10px';
+      fee.parentNode.insertBefore(el, fee.nextSibling);
+    }
+  }
+
   // ---- savings peek (mini bars) -------------------------------------------------
   const TIER_CLASS = ['haiku', 'sonnet', 'opus'];
   const sdot = (st) => (st === 'supported' ? '<span style="color:var(--green)">●</span>'
@@ -127,6 +145,8 @@
   }
 
   function render(doc, snap) {
+    placeReadiness(doc);
+    paint(doc, 'viz-readiness', readinessHtml((snap && snap.readiness) || (snap && snap.message ? { state: 'unavailable', message: snap.message } : null)), false);
     if (!snap || snap.state !== 'ok') {
       const msg = (snap && snap.message) || 'Loading…';
       paint(doc, 'viz-waterfall', waterfallHtml({ state: 'unavailable', message: msg }), false);
@@ -154,5 +174,5 @@
     doc.addEventListener('visibilitychange', poll);
   }
 
-  return { esc, waterfallHtml, effortHtml, peekHarnessesHtml, peekOppsHtml, animateIn, paint, render, start };
+  return { esc, waterfallHtml, effortHtml, readinessHtml, placeReadiness, peekHarnessesHtml, peekOppsHtml, animateIn, paint, render, start };
 });

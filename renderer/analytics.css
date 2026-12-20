@@ -59,6 +59,11 @@
 .eval.weak{color:var(--red)}
 .evsub{font-size:10.5px;color:var(--mut);white-space:nowrap}
 
+/* Tier migration readiness: small pills that wrap naturally; the tint is the percentage. */
+.pills{display:flex;flex-wrap:wrap;gap:6px}
+.rpill{max-width:100%;padding:3px 9px;border-radius:999px;border:1px solid var(--line);font-size:11px;
+  overflow-wrap:anywhere;background:linear-gradient(90deg,rgba(255,138,52,.24) var(--p),transparent var(--p))}
+
 /* Savings peek: per-harness progress bars and ranked micro bars. Amber = could have used a
    cheaper model; slate = could not. Dollars sit to the right of the bar. */
 .prow{padding:6px 0;border-bottom:1px solid var(--line)}
