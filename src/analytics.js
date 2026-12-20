@@ -207,6 +207,83 @@ function waterfallView(norm) {
   };
 }
 
+// ---- reasoning-level comparison ------------------------------------------------
+
+// Display order for the levels the gateway may send. Anything else sorts after these, by
+// name, so an unknown level is shown rather than dropped.
+const LEVEL_ORDER = ['none', 'low', 'medium', 'high', 'xhigh'];
+// Lightness ramp inside one family's hue: more effort = lighter. 55 for an unknown level.
+const LEVEL_LIGHT = { none: 36, low: 46, medium: 57, high: 68, xhigh: 78, unset: 42 };
+const NO_KNOB = 'no-effort-knob';
+
+function levelRank(l) {
+  const i = LEVEL_ORDER.indexOf(l);
+  return i === -1 ? LEVEL_ORDER.length : i;
+}
+
+// effortLevel null means "this vendor has no effort knob" (Llama, Composer): that family
+// collapses to ONE bar labelled so, so the absence is stated instead of looking like missing
+// data. A family that has real levels AND some null records keeps the nulls as "unset".
+function effortView(norm) {
+  if (!norm || !norm.ok || norm.effortBreakdown === null) {
+    return { state: 'unavailable', message: UNAVAILABLE_ROUTE, rows: [], groups: [] };
+  }
+  const fams = new Map();
+  for (const r of norm.effortBreakdown) {
+    let f = fams.get(r.vendorFamily);
+    if (!f) { f = { key: r.vendorFamily, levels: new Map() }; fams.set(r.vendorFamily, f); }
+    const c = f.levels.get(r.effortLevel) || { spend: 0, savings: 0, calls: 0 };
+    c.spend += r.spend; c.savings += r.savings; c.calls += r.callCount;
+    f.levels.set(r.effortLevel, c);
+  }
+  if (!fams.size) {
+    return { state: 'empty', message: 'No effort data yet — it appears once routed calls carry a reasoning level.', rows: [], groups: [] };
+  }
+  const famList = [...fams.values()].map((f) => {
+    const t = [...f.levels.values()].reduce((a, c) => ({ spend: a.spend + c.spend, savings: a.savings + c.savings }), { spend: 0, savings: 0 });
+    return { ...f, total: t };
+  }).sort((a, b) => (b.total.savings - a.total.savings) || (a.key < b.key ? -1 : 1)).slice(0, MAX_ROWS);
+
+  const rows = [], groups = [];
+  for (const f of famList) {
+    const info = familyInfo(f.key);
+    const hasKnob = [...f.levels.keys()].some((l) => l !== null);
+    const entries = [...f.levels.entries()].map(([lvl, c]) => ({
+      lvl, c, label: lvl === null ? (hasKnob ? 'unset' : NO_KNOB) : lvl,
+    })).sort((a, b) => {
+      const ra = a.lvl === null ? 99 : levelRank(a.lvl), rb = b.lvl === null ? 99 : levelRank(b.lvl);
+      return (ra - rb) || (a.label < b.label ? -1 : 1);
+    });
+    // One scale PER FAMILY: the question is how a family's levels compare with each other.
+    const scale = Math.max(...entries.map((e) => Math.max(e.c.spend, Math.abs(e.c.savings))), 0);
+    const pct = (n) => (scale > 0 ? clampPct(r1((Math.abs(n) / scale) * 100)) : 0);
+    groups.push({
+      key: f.key, label: info.label, hue: info.hue, noKnob: !hasKnob,
+      spendText: money(f.total.spend), savedText: money(f.total.savings),
+    });
+    for (const e of entries) {
+      const loss = e.c.savings < -MONEY_FLOOR;
+      // A level whose calls cost money but saved none is the one worth noticing.
+      const weak = e.c.spend > MONEY_FLOOR && e.c.savings <= MONEY_FLOOR;
+      rows.push({
+        key: f.key + '|' + (e.lvl === null ? '~' : e.lvl), familyKey: f.key, family: info.label,
+        hue: info.hue, level: e.label, light: LEVEL_LIGHT[e.lvl === null ? 'unset' : e.lvl] || 55,
+        noKnob: !hasKnob,
+        spendText: money(e.c.spend), savedText: money(e.c.savings), callsText: e.c.calls + (e.c.calls === 1 ? ' call' : ' calls'),
+        loss, weak,
+        geo: { spend: pct(e.c.spend), save: pct(e.c.savings) },
+        vals: [e.c.spend, e.c.savings],
+        aria: info.label + ' ' + e.label + ': spent ' + money(e.c.spend) + ', '
+          + (loss ? 'lost ' + money(-e.c.savings) : 'saved ' + money(e.c.savings)) + ' over ' + e.c.calls + ' calls',
+      });
+    }
+  }
+  return {
+    state: 'ok', rows, groups,
+    note: norm.dropped.effortBreakdown ? norm.dropped.effortBreakdown + ' unreadable record(s) skipped.' : '',
+  };
+}
+
 // ---- hold geometry steady between polls ----------------------------------------
 
 // The 3-second poll refreshes numbers, but bars only move (and re-animate) when the
@@ -286,11 +363,12 @@ function createClient({ get, token, now, ttlMs, staleMs }) {
       return {
         state: 'ok', stale: isStale, message: isStale && lastFail ? FAIL_TEXT[lastFail] : '',
         waterfall: presenter.hold('waterfall', waterfallView(cache.norm)),
+        effort: presenter.hold('effort', effortView(cache.norm)),
       };
     },
   };
 }
 
 module.exports = {
-  PATH, REL_CHANGE, MONEY_FLOOR, money, familyInfo, normalize, waterfallView, createPresenter, createClient,
+  PATH, REL_CHANGE, MONEY_FLOOR, money, familyInfo, normalize, waterfallView, effortView, createPresenter, createClient,
 };

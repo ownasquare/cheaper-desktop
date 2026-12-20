@@ -46,6 +46,33 @@
     return head(title, right) + rows + (view.note ? '<div class="note">' + esc(view.note) + '</div>' : '');
   }
 
+  // ---- reasoning-level comparison ---------------------------------------------
+  // Per family: one column per effort level, two vertical bars each -- spend in the
+  // family's own hue (lighter = more effort) and the saving in amber (red if it LOST money).
+  // Hue and lightness arrive as numbers and are rebuilt into hsl() here, so no colour string
+  // from the gateway is ever interpolated into CSS.
+  const num = (n, lo, hi) => Math.max(lo, Math.min(hi, Number.isFinite(+n) ? Math.round(+n) : lo));
+  function effortHtml(view) {
+    const title = 'Savings by requested effort';
+    if (!view || view.state !== 'ok') return message(title, (view && view.message) || 'Loading…');
+    let idx = 0;
+    const body = view.groups.map((g) => {
+      const cols = view.rows.filter((r) => r.familyKey === g.key).map((r) => {
+        const style = '--sp:' + pc(r.geo.spend) + ';--sv:' + pc(r.geo.save) + ';--hue:' + num(r.hue, 0, 359)
+          + ';--lt:' + num(r.light, 20, 90) + '%;--i:' + (idx++);
+        return '<div class="ecol' + (r.noKnob ? ' nk' : '') + '" role="img" aria-label="' + esc(r.aria) + '" style="' + style + '">'
+          + '<div class="epair"><i class="ebar sp"></i><i class="ebar sv' + (r.loss ? ' ls' : '') + '"></i></div>'
+          + '<div class="elab">' + esc(r.level) + '</div>'
+          + '<div class="eval' + (r.weak ? ' weak' : '') + '">' + esc(r.savedText) + '</div>'
+          + '<div class="evsub">' + esc(r.spendText) + '</div></div>';
+      }).join('');
+      return '<div class="efam"><div class="vl"><span class="vf">' + esc(g.label) + '</span>'
+        + '<span class="vsub" style="margin:0">' + esc(g.spendText) + ' spent · ' + esc(g.savedText) + ' saved</span></div>'
+        + '<div class="ecols">' + cols + '</div></div>';
+    }).join('');
+    return head(title) + body + (view.note ? '<div class="note">' + esc(view.note) + '</div>' : '');
+  }
+
   // ---- paint + poll -----------------------------------------------------------
   // `sigs` remembers the last HTML per container so an unchanged poll touches no DOM.
   // A view flagged animate starts every bar at zero width (the `pre` class) and releases
@@ -64,9 +91,11 @@
     if (!snap || snap.state !== 'ok') {
       const msg = (snap && snap.message) || 'Loading…';
       paint(doc, 'viz-waterfall', waterfallHtml({ state: 'unavailable', message: msg }), false);
+      paint(doc, 'viz-effort', effortHtml({ state: 'unavailable', message: msg }), false);
       return;
     }
     paint(doc, 'viz-waterfall', waterfallHtml(snap.waterfall), !!(snap.waterfall && snap.waterfall.animate));
+    paint(doc, 'viz-effort', effortHtml(snap.effort), !!(snap.effort && snap.effort.animate));
   }
 
   function start(win) {
@@ -86,5 +115,5 @@
     doc.addEventListener('visibilitychange', poll);
   }
 
-  return { esc, waterfallHtml, paint, render, start };
+  return { esc, waterfallHtml, effortHtml, paint, render, start };
 });
