@@ -19,7 +19,7 @@ dependency, the existing dark tokens.
 | 1 | **Model savings waterfall** (this doc's first section) | yes — `waterfall` |
 | 2 | **Reasoning-level comparison** (second section) | yes — `effortBreakdown` |
 | 3 | **Savings-peek mini bars + micro bars** (third section) | **no** — existing peek data |
-| 4 | Tier-migration readiness card (paid only) | yes — `tierReadiness` |
+| 4 | **Tier-migration readiness card** (paid only; fourth section) | yes — `tierReadiness` |
 
 ## Architecture
 
@@ -129,9 +129,28 @@ entry, so rank reads before the numbers. The annualized figure becomes a seconda
   include same-tier model swaps”.
 * **Fallback.** If the main process is older (no `view`) `renderPeek` renders the original text rows unchanged.
 
+## Tier-migration readiness (commit 4)
+
+Small pills, most-ready first: `Claude Sonnet → Haiku: 62% ready`, `Grok 4.7 → 4.6: 41% ready`; the pill's tint is the
+percentage. Plain-word tiers are capitalised (`sonnet` → `Sonnet`); versions and model ids (`4.7`, `gpt-5.1-mini`) are
+printed exactly as the gateway sent them.
+
+* **Paid only, failing closed.** The client takes a `paid()` seam. Missing, `false`, or **throwing** all give the *locked*
+  card, and a free client is never sent the scores at all (tested: the snapshot JSON does not contain them). The plan is
+  re-read on every snapshot, so an upgrade or downgrade applies without a restart. `main.js` implements the seam as
+  `isPaidTier()`: `typeof accountView === 'function' && accountView().tier !== 'free'`. **`accountView` does not exist on
+  this branch** (it is Workstream 1–2, uncommitted in another checkout when this was built), so today the card is
+  *locked for everyone*. After merging the account work, confirm `accountView().tier` is the field it reads.
+* **No readiness score exists in the gateway** (enumerated: `readiness`, `ready_percent` appear in no gateway file), so
+  against today's gateway a paid user sees “This gateway does not report tier readiness yet.” No percentage is ever
+  computed client-side.
+* **Placement.** The spec puts this card next to the savings-versus-fee module (Workstream 4). That card (`#fee-card`) is not
+  on this branch, so the container ships in the analytics grid, and at runtime `placeReadiness()` moves it, once, to sit
+  right after `#fee-card` when that element exists. No edit to the other session's markup is needed.
+
 ## Validation
 
-* `node scripts/test-analytics.js` — 71 behavioural tests (contract validation, geometry reconciliation,
+* `node scripts/test-analytics.js` — 84 behavioural tests (contract validation, geometry reconciliation,
   ordering, escalation, 5 % presenter rule, client cache/TTL/in-flight/failure states, HTML escaping, clamp,
   effort ordering / per-family scale / no-knob / unset / weak / loss / colour ramp).
 * **Mutation checks** (revert-and-restore, source diffed back to the original after each): TTL ignored,
@@ -139,8 +158,9 @@ entry, so rank reads before the numbers. The annualized figure becomes a seconda
   escaping removed, clamp removed, stagger index removed, “extra” label removed, entry-class release removed,
   DOM-skip removed; effort: level order flipped, per-family scale → fixed, weak flag off, no-knob label forced,
   level summing → overwrite, loss flag off, hue/lightness clamp removed, stagger counter frozen; peek: count clamp,
-  largest-relative scaling, annual guard, tier/status allow-lists, dollars-before-bar, entry-class release — each
-  turned its named test red (two mutants first survived, which found a missing assertion on the printed count and
+  largest-relative scaling, annual guard, tier/status allow-lists, dollars-before-bar, entry-class release; readiness: gate inverted, fail-open on throw,
+  default-open, sort flipped, pill cap, floor-vs-round, no failure-state card, move-once guard, escaping removed,
+  message fallback removed — each turned its named test red (two mutants first survived, which found a missing assertion on the printed count and
   two wrong mutation anchors; fixed). One mutant (`saved` not zeroed on an escalation) was
   *equivalent* (the 0..100 clamp already zeroes a negative) and is not a test gap.
 * **Rendered check** in a browser against a harness page — and, for the peek, the real `renderer/index.html` with a
@@ -150,8 +170,19 @@ entry, so rank reads before the numbers. The annualized figure becomes a seconda
   built-in browser pane freezes CSS transitions in its first frames, so settled geometry was read back with
   `getBoundingClientRect` rather than from the early screenshot.
 
-**Not verified:** a real gateway (none serves the route), Electron itself (`node_modules` is not installed
-here), the live 3 s poll inside the app, and dark/light variants (the dashboard is dark-only).
+**Not verified:** a real gateway (none serves the route — every non-empty chart was driven by fixtures I wrote from the
+assumed contract), Electron itself (`node_modules` is not installed here), the live 3 s poll and the IPC round-trip
+inside the app, the paid-tier gate against a real account, and dark/light variants (the dashboard is dark-only).
+
+## Spec items deliberately not implemented, and why
+
+| Spec | Status |
+|---|---|
+| 7.9 route `/analytics/v1` in the **gateway** | not built here — different repo (`cheaper-app`) with its own parity gates; contract above is what it must return |
+| 7.4 `xhigh` bars, “learning loop's effort decisions” | data not stored (see *What the gateway can and cannot supply*); chart is honestly “requested effort” |
+| 7.4 “savings below their cost premium” | no per-effort counterfactual exists; flag is “spent, saved nothing” |
+| 7.7 “laid out at 375 px” as a *separate* layout | one layout that already reads at 222 px; effort row scrolls when >5 levels |
+| 7.2 chart colours per level “from the vendor-family palette” | family hue × lightness ramp; savings stay amber everywhere |
 
 ## Integration notes for the next person
 

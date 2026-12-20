@@ -354,6 +354,71 @@ const payload = (waterfall, more) => ({ waterfall, ...(more || {}) });
     assert.strictEqual(s3.effort.animate, true, '+10% must re-animate');
   });
 
+  console.log('tier readiness view');
+  const R = (o) => ({ vendorFamily: 'claude', fromTier: 'sonnet', toTier: 'haiku', readyPercent: 62, ...o });
+  const rv = (recs, paid) => A.readinessView(A.normalize({ tierReadiness: recs }), paid === undefined ? true : paid);
+  await test('contract: readyPercent must be a number in 0..100, tiers and family non-empty', () => {
+    const n = A.normalize({ tierReadiness: [R({}), R({ readyPercent: 101 }), R({ readyPercent: -1 }), R({ readyPercent: '62' }), R({ readyPercent: NaN }), R({ fromTier: '' }), R({ vendorFamily: '' })] });
+    assert.strictEqual(n.tierReadiness.length, 1);
+    assert.strictEqual(n.dropped.tierReadiness, 6);
+  });
+  await test('free (or unknown plan) sees a locked card and NO scores', () => {
+    const v = rv([R({})], false);
+    assert.strictEqual(v.state, 'locked');
+    assert.deepStrictEqual(v.pills, []);
+  });
+  await test('paid + data: spec wording, sorted most-ready first, percent rounded', () => {
+    const v = rv([R({ vendorFamily: 'grok', fromTier: '4.7', toTier: '4.6', readyPercent: 40.6 }), R({})]);
+    assert.deepStrictEqual(v.pills.map((p) => p.text), ['Claude Sonnet → Haiku: 62% ready', 'Grok 4.7 → 4.6: 41% ready']);
+    assert.strictEqual(v.pills[1].fill, 40.6);
+  });
+  await test('tier names: plain words are capitalised; versions and model ids are left as the gateway sent them', () => {
+    const v = rv([R({ vendorFamily: 'openai', fromTier: 'gpt-5.1-codex', toTier: 'gpt-5.1-mini', readyPercent: 73 })]);
+    assert.strictEqual(v.pills[0].text, 'OpenAI gpt-5.1-codex → gpt-5.1-mini: 73% ready');
+  });
+  await test('paid + key absent -> "does not report" (no number invented); [] -> empty; failed fetch -> its message', () => {
+    const un = A.readinessView(A.normalize({}), true);
+    assert.strictEqual(un.state, 'unavailable');
+    assert.deepStrictEqual(un.pills, []);
+    assert.strictEqual(A.readinessView(A.normalize({ tierReadiness: [] }), true).state, 'empty');
+    const failed = A.readinessView(null, true, 'Gateway not running');
+    assert.strictEqual(failed.state, 'unavailable');
+    assert.strictEqual(failed.message, 'Gateway not running');
+  });
+  await test('at most 12 pills', () => {
+    const recs = Array.from({ length: 20 }, (_, i) => R({ vendorFamily: 'f' + i, readyPercent: i }));
+    assert.strictEqual(rv(recs).pills.length, 12);
+  });
+  await test('client: paid() gates the card; a throwing or missing paid() fails CLOSED to locked', async () => {
+    const get = async () => ({ status: 200, body: { tierReadiness: [R({})] } });
+    const sNo = await A.createClient({ get, token: () => '' }).snapshot();
+    assert.strictEqual(sNo.readiness.state, 'locked');
+    const sThrow = await A.createClient({ get, token: () => '', paid: () => { throw new Error('boom'); } }).snapshot();
+    assert.strictEqual(sThrow.readiness.state, 'locked');
+    const sFree = await A.createClient({ get, token: () => '', paid: () => false }).snapshot();
+    assert.strictEqual(sFree.readiness.state, 'locked');
+    assert.ok(!JSON.stringify(sFree).includes('62'), 'a free client must not even receive the scores');
+    const sPaid = await A.createClient({ get, token: () => '', paid: () => true }).snapshot();
+    assert.strictEqual(sPaid.readiness.state, 'ok');
+    assert.strictEqual(sPaid.readiness.pills.length, 1);
+  });
+  await test('client: re-checks the plan on every snapshot (upgrade/downgrade takes effect without a restart)', async () => {
+    let paid = false;
+    const c = A.createClient({ get: async () => ({ status: 200, body: { tierReadiness: [R({})] } }), token: () => '', paid: () => paid });
+    assert.strictEqual((await c.snapshot()).readiness.state, 'locked');
+    paid = true;
+    assert.strictEqual((await c.snapshot()).readiness.state, 'ok');
+    paid = false;
+    assert.strictEqual((await c.snapshot()).readiness.state, 'locked');
+  });
+  await test('client: while the gateway is down a paid user sees why, a free user still sees locked', async () => {
+    const get = async () => ({ status: 0, body: null });
+    const p = await A.createClient({ get, token: () => '', paid: () => true }).snapshot();
+    assert.strictEqual(p.readiness.state, 'unavailable');
+    assert.ok(/not running/.test(p.readiness.message));
+    assert.strictEqual((await A.createClient({ get, token: () => '', paid: () => false }).snapshot()).readiness.state, 'locked');
+  });
+
   console.log('peek view');
   const H = (o) => ({ label: 'Claude Code', status: 'supported', calls: 40, downgradable: 10, dollarsSaved: 4.2, examples: [], ...o });
   const rep = (hs, totals) => ({ harnesses: hs, totals: totals || {} });
@@ -532,6 +597,40 @@ const payload = (waterfall, more) => ({ waterfall, ...(more || {}) });
     Object.defineProperty(el, 'offsetWidth', { get() { log.push('reflow'); return 1; } });
     V.animateIn(el);
     assert.deepStrictEqual(log, ['add:pre', 'reflow', 'remove:pre']);
+  });
+
+  console.log('renderer: readiness');
+  await test('readiness HTML: spec wording, tint from the percentage, escaped, wraps as pills', () => {
+    const html = V.readinessHtml(rv([R({}), R({ vendorFamily: '<i>x</i>', fromTier: '<b>', toTier: 'haiku', readyPercent: 10 })]));
+    assert.ok(html.includes('Claude Sonnet → Haiku: 62% ready'));
+    assert.ok(html.includes('--p:62.0%') && html.includes('--p:10.0%'));
+    assert.ok(!html.includes('<i>') && !html.includes('<b>'));
+    assert.strictEqual((html.match(/class="rpill"/g) || []).length, 2);
+  });
+  await test('readiness HTML: locked / unavailable / empty / missing view print a message and no pills', () => {
+    for (const v of [rv([R({})], false), A.readinessView(A.normalize({}), true), rv([]), null]) {
+      const html = V.readinessHtml(v);
+      assert.ok(html.includes('vmsg') && !html.includes('rpill'));
+    }
+    assert.ok(V.readinessHtml(rv([R({})], false)).includes('paid plans'));
+  });
+  await test('placeReadiness(): moves the card beside #fee-card once; no fee card = it stays put', () => {
+    const mk = () => { const calls = []; const el = { id: 'viz-readiness', style: {}, previousElementSibling: null }; const fee = { id: 'fee-card', parentNode: { insertBefore: (n, ref) => { calls.push([n.id, ref]); el.previousElementSibling = fee; } }, nextSibling: 'REF' }; return { calls, el, fee }; };
+    const a = mk();
+    const docA = { getElementById: (id) => (id === 'viz-readiness' ? a.el : id === 'fee-card' ? a.fee : null) };
+    V.placeReadiness(docA); V.placeReadiness(docA);
+    assert.deepStrictEqual(a.calls, [['viz-readiness', 'REF']], 'inserted once, right after the fee card');
+    const b = mk();
+    V.placeReadiness({ getElementById: (id) => (id === 'viz-readiness' ? b.el : null) });
+    assert.strictEqual(b.calls.length, 0);
+    V.placeReadiness({ getElementById: () => null }); // neither present: no throw
+  });
+  await test('render(): a snapshot without readiness still paints the gateway message instead of "Loading…"', () => {
+    const els = {};
+    const doc = { getElementById: (id) => (els[id] = els[id] || { id, style: {}, classList: { add() {}, remove() {} }, offsetWidth: 1, innerHTML: '' }) };
+    V.render(doc, { state: 'gateway-down', message: 'Gateway not running — start it.' });
+    assert.ok(els['viz-readiness'].innerHTML.includes('Gateway not running'));
+    assert.ok(!els['viz-readiness'].innerHTML.includes('Loading'));
   });
 
   const failed = results.filter((r) => !r[1]).length;

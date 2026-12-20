@@ -657,7 +657,12 @@ function gatewayGetJson(routePath, token) {
     req.on('timeout', () => { req.destroy(); fail(); });
   });
 }
-const analyticsClient = analytics.createClient({ get: gatewayGetJson, token: dashToken });
+// Paid-only cards (tier readiness) ask this. The account/subscription layer owns the real
+// answer; until it is present this is false, so nothing paid is ever unlocked by accident.
+function isPaidTier() {
+  try { return typeof accountView === 'function' && accountView().tier !== 'free'; } catch { return false; }
+}
+const analyticsClient = analytics.createClient({ get: gatewayGetJson, token: dashToken, paid: isPaidTier });
 ipcMain.handle('analytics:get', async () => {
   try { return await analyticsClient.snapshot(); }
   catch (e) { return { state: 'gateway-down', message: 'Analytics are unavailable right now.', stale: false }; }

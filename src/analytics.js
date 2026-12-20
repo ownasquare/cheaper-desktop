@@ -284,6 +284,42 @@ function effortView(norm) {
   };
 }
 
+// ---- tier migration readiness (7.6) ------------------------------------------------
+
+const MAX_PILLS = 12;
+// "sonnet" -> "Sonnet", but a version or model id ("4.7", "gpt-5.1-mini") is left exactly as sent.
+const capWord = (s) => { const t = String(s || ''); return /^[a-z]+$/.test(t) ? t.charAt(0).toUpperCase() + t.slice(1) : t; };
+
+// Forward-looking twin of the waterfall: not what saved money, but what COULD if a family
+// moved down one tier. Paid plans only (it depends on fingerprint scores). The percentages
+// are the gateway's; when the gateway sends none, the card says so and no number is made up.
+function readinessView(norm, paid, failMessage) {
+  if (!paid) {
+    return { state: 'locked', message: 'Tier migration readiness is included with paid plans.', pills: [] };
+  }
+  if (!norm || !norm.ok) {
+    return { state: 'unavailable', message: failMessage || UNAVAILABLE_ROUTE, pills: [] };
+  }
+  if (norm.tierReadiness === null) {
+    return { state: 'unavailable', message: 'This gateway does not report tier readiness yet.', pills: [] };
+  }
+  if (!norm.tierReadiness.length) {
+    return { state: 'empty', message: 'No readiness scores reported yet.', pills: [] };
+  }
+  const pills = [...norm.tierReadiness]
+    .sort((a, b) => (b.readyPercent - a.readyPercent) || (a.vendorFamily < b.vendorFamily ? -1 : 1))
+    .slice(0, MAX_PILLS)
+    .map((r) => {
+      const pct = Math.round(r.readyPercent);
+      const text = familyInfo(r.vendorFamily).label + ' ' + capWord(r.fromTier) + ' → ' + capWord(r.toTier) + ': ' + pct + '% ready';
+      return { key: r.vendorFamily + '|' + r.fromTier + '|' + r.toTier, text, pct, fill: clampPct(r.readyPercent) };
+    });
+  return {
+    state: 'ok', pills,
+    note: norm.dropped.tierReadiness ? norm.dropped.tierReadiness + ' unreadable record(s) skipped.' : '',
+  };
+}
+
 // ---- savings peek (7.5) -----------------------------------------------------------
 
 // The peek runs locally over the user's own chat logs, so this needs no gateway route.
@@ -368,7 +404,10 @@ function createPresenter() {
 
 // `get(path, token)` resolves { status, body } and never rejects for HTTP errors; a
 // transport failure resolves { status: 0 }. Injected so tests need no socket.
-function createClient({ get, token, now, ttlMs, staleMs }) {
+function createClient({ get, token, now, ttlMs, staleMs, paid }) {
+  // `paid()` is the plan seam: true only for a paid subscription. Absent = free, so a missing
+  // account layer can never unlock a paid card.
+  const isPaid = () => { try { return !!(paid && paid()); } catch { return false; } };
   const clock = now || Date.now;
   const ttl = ttlMs === undefined ? 2500 : ttlMs;
   const stale = staleMs === undefined ? 60000 : staleMs;
@@ -411,18 +450,19 @@ function createClient({ get, token, now, ttlMs, staleMs }) {
       else if (clock() - cache.at >= ttl) refresh();
       if (!cache) {
         const message = FAIL_TEXT[lastFail] || 'Loading…';
-        return { state: lastFail || 'loading', message, stale: false };
+        return { state: lastFail || 'loading', message, stale: false, readiness: readinessView(null, isPaid(), message) };
       }
       const isStale = !!lastFail || clock() - cache.at > stale;
       return {
         state: 'ok', stale: isStale, message: isStale && lastFail ? FAIL_TEXT[lastFail] : '',
         waterfall: presenter.hold('waterfall', waterfallView(cache.norm)),
         effort: presenter.hold('effort', effortView(cache.norm)),
+        readiness: readinessView(cache.norm, isPaid()),
       };
     },
   };
 }
 
 module.exports = {
-  PATH, REL_CHANGE, MONEY_FLOOR, money, familyInfo, normalize, waterfallView, effortView, peekView, createPresenter, createClient,
+  PATH, REL_CHANGE, MONEY_FLOOR, money, familyInfo, normalize, waterfallView, effortView, readinessView, peekView, createPresenter, createClient,
 };
