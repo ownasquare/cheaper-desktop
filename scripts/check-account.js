@@ -45,6 +45,9 @@ function exposedBridge() {
 
 const ORIGINAL = ['status', 'installAll', 'uninstallAll', 'startGateway', 'stopGateway', 'port', 'token', 'peek', 'openExternal', 'onChanged'];
 const NEW = ['account', 'subscription', 'upgrade'];
+// Workstream 7 (savings analytics) adds ONE read-only bridge function. It is allow-listed here by
+// name, not waved through: any further addition still fails the check below.
+const ANALYTICS = ['analytics'];
 
 let account = null, accountErr = '';
 try { account = require(path.join(R, 'src', 'account.js')); } catch (e) { accountErr = String(e && e.message || e); }
@@ -72,9 +75,11 @@ const checks = [
   ['preload exposes the `cheaper` bridge', !!bridge && bridge.name === 'cheaper'],
   ['preload keeps all ' + ORIGINAL.length + ' original functions', ORIGINAL.every((k) => bridgeKeys.includes(k))],
   ['preload adds exactly account / subscription / upgrade', NEW.every((k) => bridgeKeys.includes(k))],
-  ['preload exposes nothing else (' + (ORIGINAL.length + NEW.length) + ' total)',
-    bridgeKeys.length === ORIGINAL.length + NEW.length
-      && bridgeKeys.every((k) => ORIGINAL.includes(k) || NEW.includes(k))],
+  ['preload adds exactly one analytics() reader, wired to the fixed analytics:get channel',
+    ANALYTICS.every((k) => bridgeKeys.includes(k)) && /analytics:\s*\(\)\s*=>\s*ipcRenderer\.invoke\('analytics:get'\)/.test(preloadSrc)],
+  ['preload exposes nothing else (' + (ORIGINAL.length + NEW.length + ANALYTICS.length) + ' total)',
+    bridgeKeys.length === ORIGINAL.length + NEW.length + ANALYTICS.length
+      && bridgeKeys.every((k) => ORIGINAL.includes(k) || NEW.includes(k) || ANALYTICS.includes(k))],
   ['the account() action is mapped through a fixed table, never interpolated into a channel name',
     /ACCOUNT_CHANNELS\[/.test(preloadSrc) && !/invoke\(\s*['"`]account:['"`]\s*\+/.test(preloadSrc)
       && !/invoke\(\s*`account:\$\{/.test(preloadSrc)],

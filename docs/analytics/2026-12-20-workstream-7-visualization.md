@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-20 · **Branch:** `wt/analytics-viz` (cut from `fix/desktop-paid-tier` @ `e85c5c2`)
 **Surface:** `src/analytics.js`, `renderer/analytics.{js,css}`, `renderer/index.html`, `main.js`, `preload.js`
-**Tests:** `scripts/test-analytics.js` (`npm run test:analytics`, also chained into `npm test`)
+**Tests:** `scripts/test-analytics.js` + `scripts/test-main-analytics.js` (`npm run test:analytics`, `npm run test:main-analytics`; both chained into `npm test`)
 
 ## Why
 
@@ -184,14 +184,29 @@ inside the app, the paid-tier gate against a real account, and dark/light varian
 | 7.7 “laid out at 375 px” as a *separate* layout | one layout that already reads at 222 px; effort row scrolls when >5 levels |
 | 7.2 chart colours per level “from the vendor-family palette” | family hue × lightness ramp; savings stay amber everywhere |
 
+## Integration with the paid-tier work (done)
+
+Workstreams 1–6 were committed on `fix/desktop-paid-tier` (`f344504`, `49e4abe`) while this was being built, so the four
+analytics commits were **rebased onto `49e4abe`**. Two textual conflicts (`main.js` requires, `package.json` test chain)
+were resolved by keeping both sides; `src/**` was already in `build.files`.
+
+* **`scripts/check-account.js` failed after the rebase — baseline first.** At `49e4abe` (their tip, clean tree) it passes
+  44/44; with my branch it failed exactly one check, *“preload exposes nothing else (13 total)”*: their guard pins the bridge to
+  ORIGINAL + `account/subscription/upgrade`, and `analytics()` is a 14th member. I did **not** loosen it: `analytics` is now an
+  explicit `ANALYTICS` allow-list entry with its own check (wired to the fixed `analytics:get` channel), and a bogus 15th
+  member still fails (mutation-tested). 45/45 pass.
+* **The paid-tier seam is real now.** `isPaidTier()` reads `accountView().tier !== 'free'`; `accountView()` exists at `49e4abe`
+  and returns `'free'` when signed out or when the account layer is dormant (`account.enabled()` false, its default), so readiness
+  is locked until the paid tier is switched on. `scripts/test-main-analytics.js` loads the real `main.js` under stubbed Electron
+  against a real local HTTP gateway and proves: handler registered, token in the **header** and never the URL or the renderer, free
+  → locked with no scores, a restored `saver` session → unlocked, 404 → stale charts + “does not report analytics”.
+
 ## Integration notes for the next person
 
-* **`renderer/index.html` is not what the window loads at `e85c5c2`.** `main.js` `showWindow()` →
+* **`renderer/index.html` is not what the window loads at `e85c5c2` or `49e4abe`.** `main.js` `showWindow()` →
   `loadDashboard()` → `loadURLWithToken(dashUrl())` loads the gateway-served `/dashboard`; there is no
   `loadFile`. I found no code path that loads `renderer/index.html`. Workstreams 1–6 and this one both build
   on that file, so they are invisible to users until a decision is made about which surface the window shows.
-* Workstreams 1–6 were uncommitted in the main checkout (another session) when this was built, so this
-  branch touches `main.js`, `preload.js`, `package.json` and `renderer/index.html` in small separate hunks and
-  adds everything else as new files. `package.json` `test` gains `&& node scripts/test-analytics.js`, which will
-  conflict textually with their `test` line — keep both.
-* `package.json` `build.files` gains `src/**` (required: `main.js` now requires `./src/analytics`).
+  `docs/paid-tier/2026-12-20-desktop-paid-tier.md` reaches the same conclusion independently (the `loadFile` was replaced
+  by the gateway-gated `loadURL(/dashboard)` in `c4a45bb`). Verified again at `49e4abe`: `grep -c loadFile main.js` = 0,
+  positive control `grep -c loadURLWithToken main.js` = 4.
