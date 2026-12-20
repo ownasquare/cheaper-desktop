@@ -38,4 +38,25 @@
    transition above carries it to its final width, 50ms later per row. */
 .pre .vbar i{width:0}
 
-@media (prefers-reduced-motion:reduce){.vbar i{transition:none}}
+/* Reasoning-level comparison. Vertical bars, two per level; columns share the row down to
+   36px each, so five levels fit a 222px card and a sixth makes the row a horizontal scroller
+   instead of squeezing the labels. (A viewport media query cannot do this: a 258px window
+   and a 375px one both match max-width:420px but have very different card widths.) */
+.efam{padding:6px 0;border-top:1px solid var(--line)}
+.vh+.efam{border-top:0}
+.ecols{display:flex;gap:4px;overflow-x:auto;padding-bottom:2px}
+.ecol{flex:1 1 0;min-width:36px;text-align:center}
+.ecol.nk{flex:1 1 auto}
+.epair{display:flex;align-items:flex-end;justify-content:center;gap:3px;height:56px;border-bottom:1px solid var(--line)}
+.ebar{display:block;width:12px;height:var(--h);border-radius:3px 3px 0 0;
+  transition:height .3s ease;transition-delay:calc(var(--i,0) * 50ms)}
+.ebar.sp{--h:var(--sp);background:hsl(var(--hue) 55% var(--lt))}
+.ebar.sv{--h:var(--sv);background:var(--amber)}
+.ebar.sv.ls{background:var(--red)}
+.pre .ebar{height:0}
+.elab{font-size:10px;letter-spacing:-.1px;color:var(--fg);margin-top:3px;white-space:nowrap}
+.eval{font-size:11px;font-weight:650;color:var(--amber);white-space:nowrap}
+.eval.weak{color:var(--red)}
+.evsub{font-size:10.5px;color:var(--mut);white-space:nowrap}
+
+@media (prefers-reduced-motion:reduce){.vbar i,.ebar{transition:none}}

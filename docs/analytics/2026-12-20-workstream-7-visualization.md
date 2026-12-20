@@ -17,7 +17,7 @@ dependency, the existing dark tokens.
 | # | Visualization | Needs the gateway route? |
 |---|---|---|
 | 1 | **Model savings waterfall** (this doc's first section) | yes — `waterfall` |
-| 2 | Reasoning-level comparison | yes — `effortBreakdown` |
+| 2 | **Reasoning-level comparison** (second section) | yes — `effortBreakdown` |
 | 3 | Savings-peek mini bars + micro bars | **no** — existing peek data |
 | 4 | Tier-migration readiness card (paid only) | yes — `tierReadiness` |
 
@@ -87,17 +87,45 @@ when that saving is positive. Families are ordered by dollars saved.
 Decision: the spec's example reads `gpt-5.1-codex-medium · $1.40 saved`; effort is joined with ` · `
 instead, because appending it to a model ID would fabricate IDs (`claude-sonnet-4-5-high`).
 
+## Reasoning-level comparison (commit 2)
+
+Per vendor family, one column per effort level with two vertical bars: **spend** in the family's own hue
+(lighter = more effort; the hue is a number from `familyInfo`, rebuilt into `hsl()` in the renderer, never a
+colour string from the gateway) and the **saving** in amber — red when that level *lost* money. Under each
+column: the level, `$saved`, `$spent`. A level that spent money and saved none (`weak`) prints its `$0.00` in
+red so a poor effort level is visible without reading a number. Each family has its **own scale**, because the
+question is how a family's levels compare with each other, not how Claude compares with Grok.
+
+* **No effort knob.** `effortLevel: null` means the vendor has no knob (Llama, Composer): the family collapses to
+  one bar labelled `no-effort-knob`. A family that has real levels *and* some null records keeps those as
+  `unset`. This null/`none` distinction is **my assumption about the contract**: the gateway's `normalize_effort`
+  returns `"none"` for "caller set nothing", so `none` is a real level here and `null` is the explicit no-knob signal.
+* **What the title says.** “Savings by *requested* effort”, because that is the only thing the gateway records.
+  The spec's “is the learning loop's effort decision earning its keep” is **not answerable from this data**: the
+  effort the router applied is not stored, and `xhigh` reaches the table as `high`. The chart shows `xhigh` only if
+  the gateway one day sends it.
+* **No “cost premium” claim.** The spec asks to show when xhigh saves less than its premium. The data has no premium
+  (no counterfactual per effort level), so the only honest flag is “spent money, saved none / lost money”.
+* **Width.** Five levels fit a 222 px card (columns share the row down to 36 px each); a sixth makes the row scroll
+  sideways instead of squeezing labels. The spec's 375 px rule (“collapses to a horizontal scroll row”) is met by
+  the same mechanism rather than a `max-width` media query, because a 258 px window and a 375 px one both match any
+  phone-width query while their card widths differ by 117 px.
+
 ## Validation
 
-* `node scripts/test-analytics.js` — 40 behavioural tests (contract validation, geometry reconciliation,
-  ordering, escalation, 5 % presenter rule, client cache/TTL/in-flight/failure states, HTML escaping, clamp).
+* `node scripts/test-analytics.js` — 58 behavioural tests (contract validation, geometry reconciliation,
+  ordering, escalation, 5 % presenter rule, client cache/TTL/in-flight/failure states, HTML escaping, clamp,
+  effort ordering / per-family scale / no-knob / unset / weak / loss / colour ramp).
 * **Mutation checks** (revert-and-restore, source diffed back to the original after each): TTL ignored,
   5 % → 50 %, `>` → `>=`, sort flipped, top-saving comparison flipped, 404 mapping, record cap removed,
   escaping removed, clamp removed, stagger index removed, “extra” label removed, entry-class release removed,
-  DOM-skip removed — each turned its named test red. One mutant (`saved` not zeroed on an escalation) was
+  DOM-skip removed; effort: level order flipped, per-family scale → fixed, weak flag off, no-knob label forced,
+  level summing → overwrite, loss flag off, hue/lightness clamp removed, stagger counter frozen — each turned
+  its named test red. One mutant (`saved` not zeroed on an escalation) was
   *equivalent* (the 0..100 clamp already zeroes a negative) and is not a test gap.
 * **Rendered check** in a browser against a harness page (not Electron): the card is 222 px wide, bar 196 px,
-  slate 57 px + amber 139 px = 196 px for a $6.20 / $21.40 row; 375 px shows labels above bars. The
+  slate 57 px + amber 139 px = 196 px for a $6.20 / $21.40 row; 375 px shows labels above bars; the effort card fits
+  five levels in 36 px columns at 222 px (the widest label, `medium`, needed its font reduced to 10 px to stop touching its neighbour). The
   built-in browser pane freezes CSS transitions in its first frames, so settled geometry was read back with
   `getBoundingClientRect` rather than from the early screenshot.
 

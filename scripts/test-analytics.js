@@ -263,6 +263,97 @@ const payload = (waterfall, more) => ({ waterfall, ...(more || {}) });
     assert.ok(/not running/.test(s.message));
   });
 
+  console.log('effort view');
+  const E = (o) => ({ vendorFamily: 'claude', effortLevel: 'low', spend: 1, savings: 1, callCount: 10, ...o });
+  const eview = (recs) => A.effortView(A.normalize({ effortBreakdown: recs }));
+  await test('contract: effortLevel null is allowed, a malformed level drops the record', () => {
+    const n = A.normalize({ effortBreakdown: [E({ effortLevel: null }), E({ effortLevel: 'HIGH!' }), E({ spend: -1 }), E({ savings: 'x' }), E({ vendorFamily: '' })] });
+    assert.strictEqual(n.effortBreakdown.length, 1);
+    assert.strictEqual(n.dropped.effortBreakdown, 4);
+  });
+  await test('levels are ordered none < low < medium < high < xhigh, unknowns after', () => {
+    const v = eview(['xhigh', 'low', 'weird', 'none', 'high', 'medium'].map((l) => E({ effortLevel: l })));
+    assert.deepStrictEqual(v.rows.map((r) => r.level), ['none', 'low', 'medium', 'high', 'xhigh', 'weird']);
+  });
+  await test('xhigh is shown when the gateway sends it (and is not silently merged into high)', () => {
+    const v = eview([E({ effortLevel: 'high', spend: 2 }), E({ effortLevel: 'xhigh', spend: 5 })]);
+    assert.deepStrictEqual(v.rows.map((r) => r.level), ['high', 'xhigh']);
+    assert.strictEqual(v.rows[1].spendText, '$5.00');
+  });
+  await test('records of one family+level are summed', () => {
+    const v = eview([E({ spend: 1, savings: 2, callCount: 3 }), E({ spend: 2, savings: 1, callCount: 4 })]);
+    assert.strictEqual(v.rows.length, 1);
+    assert.deepStrictEqual([v.rows[0].spendText, v.rows[0].savedText, v.rows[0].callsText], ['$3.00', '$3.00', '7 calls']);
+  });
+  await test('bars share ONE scale within a family, so levels compare; families do not share', () => {
+    const v = eview([
+      E({ effortLevel: 'low', spend: 1, savings: 4 }), E({ effortLevel: 'high', spend: 8, savings: 2 }),
+      E({ vendorFamily: 'openai', effortLevel: 'low', spend: 100, savings: 50 }),
+    ]);
+    const by = (k) => v.rows.find((r) => r.key === k);
+    assert.deepStrictEqual(by('claude|high').geo, { spend: 100, save: 25 });
+    assert.deepStrictEqual(by('claude|low').geo, { spend: 12.5, save: 50 });
+    assert.deepStrictEqual(by('openai|low').geo, { spend: 100, save: 50 });
+  });
+  await test('a vendor with no effort knob collapses to ONE bar labelled no-effort-knob', () => {
+    const v = eview([E({ vendorFamily: 'meta', effortLevel: null, spend: 2, savings: 1 })]);
+    assert.strictEqual(v.rows.length, 1);
+    assert.strictEqual(v.rows[0].level, 'no-effort-knob');
+    assert.strictEqual(v.rows[0].noKnob, true);
+    assert.strictEqual(v.groups[0].noKnob, true);
+  });
+  await test('null levels inside a family that HAS levels are "unset", not "no-effort-knob"', () => {
+    const v = eview([E({ effortLevel: 'low' }), E({ effortLevel: null })]);
+    assert.deepStrictEqual(v.rows.map((r) => r.level), ['low', 'unset']);
+    assert.ok(v.rows.every((r) => r.noKnob === false));
+  });
+  await test('a level that spent money and saved none is flagged weak; a loss is flagged and signed', () => {
+    const v = eview([E({ effortLevel: 'low', spend: 1, savings: 3 }), E({ effortLevel: 'high', spend: 4, savings: 0 }), E({ effortLevel: 'xhigh', spend: 5, savings: -2 })]);
+    const by = (l) => v.rows.find((r) => r.level === l);
+    assert.strictEqual(by('low').weak, false);
+    assert.strictEqual(by('high').weak, true);
+    assert.strictEqual(by('xhigh').weak, true);
+    assert.strictEqual(by('xhigh').loss, true);
+    assert.strictEqual(by('xhigh').savedText, '−$2.00');
+    assert.strictEqual(by('high').loss, false);
+    assert.strictEqual(by('xhigh').geo.save, 40, 'a loss is drawn at its magnitude, in red');
+  });
+  await test('families ordered by total saved; groups carry the family totals', () => {
+    const v = eview([E({ vendorFamily: 'a', savings: 1 }), E({ vendorFamily: 'b', savings: 9 }), E({ vendorFamily: 'b', effortLevel: 'high', savings: 1, spend: 2 })]);
+    assert.deepStrictEqual(v.groups.map((g) => g.key), ['b', 'a']);
+    assert.strictEqual(v.groups[0].savedText, '$10.00');
+    assert.strictEqual(v.groups[0].spendText, '$3.00');
+  });
+  await test('colour: same family hue for every level, lighter with more effort; unknown level has a fallback', () => {
+    const v = eview([E({ effortLevel: 'low' }), E({ effortLevel: 'xhigh' }), E({ effortLevel: 'weird' })]);
+    assert.strictEqual(new Set(v.rows.map((r) => r.hue)).size, 1);
+    const L = Object.fromEntries(v.rows.map((r) => [r.level, r.light]));
+    assert.ok(L.low < L.xhigh);
+    assert.strictEqual(L.weird, 55);
+  });
+  await test('absent key -> unavailable, [] -> empty; all-zero spend does not divide by zero', () => {
+    assert.strictEqual(A.effortView(A.normalize({})).state, 'unavailable');
+    assert.strictEqual(A.effortView(A.normalize({ effortBreakdown: [] })).state, 'empty');
+    const z = eview([E({ spend: 0, savings: 0 })]);
+    assert.deepStrictEqual(z.rows[0].geo, { spend: 0, save: 0 });
+    assert.strictEqual(z.rows[0].weak, false, 'zero spend is not "spent money and saved none"');
+  });
+  await test('the client serves the effort view and holds its geometry under the 5% rule', async () => {
+    const body = (spend) => ({ effortBreakdown: [E({ effortLevel: 'low', spend, savings: 5 }), E({ effortLevel: 'high', spend: 10, savings: 5 })] });
+    let n = 0, t = 0;
+    const c = A.createClient({ get: async () => ({ status: 200, body: body([10, 10.3, 11][n++] || 11) }), token: () => '', now: () => t, ttlMs: 1000 });
+    const s1 = await c.snapshot();
+    assert.strictEqual(s1.effort.state, 'ok');
+    assert.strictEqual(s1.effort.animate, true);
+    t = 2000; await c.snapshot(); await c.refresh();
+    const s2 = await c.snapshot();
+    assert.strictEqual(s2.effort.animate, false, '+3% must not re-animate');
+    assert.strictEqual(s2.effort.rows[0].geo.spend, s1.effort.rows[0].geo.spend);
+    t = 4000; await c.snapshot(); await c.refresh();
+    const s3 = await c.snapshot();
+    assert.strictEqual(s3.effort.animate, true, '+10% must re-animate');
+  });
+
   console.log('renderer builders (pure HTML)');
   const V = require(path.resolve(__dirname, '..', 'renderer', 'analytics.js'));
   const view = (recs) => A.waterfallView(A.normalize(payload(recs)));
@@ -319,6 +410,46 @@ const payload = (waterfall, more) => ({ waterfall, ...(more || {}) });
     V.paint(doc, 'paint-test', '<b>2</b>', false);
     assert.strictEqual(el.writes, 2);
     V.paint(doc, 'missing', '<b>x</b>', true); // absent container is a no-op, not a throw
+  });
+
+  console.log('renderer: effort chart');
+  const evw = (recs) => A.effortView(A.normalize({ effortBreakdown: recs }));
+  await test('effort HTML: escapes family/level, builds colour from numbers only, one column per level', () => {
+    const evil = '<script>alert(1)</script>';
+    const html = V.effortHtml(evw([E({ vendorFamily: evil, effortLevel: 'low' }), E({ vendorFamily: evil, effortLevel: 'high' })]));
+    assert.ok(!html.includes('<script>'));
+    assert.strictEqual((html.match(/class="ecol( nk)?"/g) || []).length, 2, 'the "ecols" wrapper must not be counted as a column');
+    assert.ok(/--hue:\d+;--lt:\d+%/.test(html));
+    assert.ok(!/hsl\(/.test(html), 'no colour string is assembled from data in markup');
+  });
+  await test('effort HTML: bar heights and stagger index come from the view-model', () => {
+    const html = V.effortHtml(evw([E({ effortLevel: 'low', spend: 1, savings: 4 }), E({ effortLevel: 'high', spend: 8, savings: 2 })]));
+    assert.ok(html.includes('--sp:12.5%;--sv:50.0%'));
+    assert.ok(html.includes('--sp:100.0%;--sv:25.0%'));
+    assert.ok(html.includes('--i:0') && html.includes('--i:1') && !html.includes('--i:2'));
+  });
+  await test('effort HTML: the stagger index continues across families (one 50ms ladder per card)', () => {
+    const html = V.effortHtml(evw([E({ vendorFamily: 'a', effortLevel: 'low', savings: 9 }), E({ vendorFamily: 'b', effortLevel: 'low' }), E({ vendorFamily: 'b', effortLevel: 'high' })]));
+    assert.ok(html.includes('--i:2'));
+  });
+  await test('effort HTML: no-effort-knob is printed, weak levels and losses carry their classes', () => {
+    const nk = V.effortHtml(evw([E({ vendorFamily: 'meta', effortLevel: null })]));
+    assert.ok(nk.includes('no-effort-knob') && nk.includes('ecol nk'));
+    const html = V.effortHtml(evw([E({ effortLevel: 'high', spend: 4, savings: 0 }), E({ effortLevel: 'xhigh', spend: 4, savings: -2 })]));
+    assert.ok(html.includes('eval weak'));
+    assert.ok(html.includes('ebar sv ls'));
+  });
+  await test('effort HTML: non-ok views print a message, never columns', () => {
+    for (const v of [A.effortView(A.normalize({})), A.effortView(A.normalize({ effortBreakdown: [] })), null]) {
+      const html = V.effortHtml(v);
+      assert.ok(html.includes('vmsg') && !html.includes('ecol'));
+    }
+  });
+  await test('effort HTML: hostile hue/lightness cannot escape their numeric range', () => {
+    const html = V.effortHtml({ state: 'ok', groups: [{ key: 'x', label: 'x', spendText: '', savedText: '' }],
+      rows: [{ familyKey: 'x', level: 'l', aria: '', hue: '1);}body{display:none', light: 9e9, spendText: '', savedText: '', geo: { spend: 1, save: 1 } }] });
+    assert.ok(html.includes('--hue:0;--lt:90%'), html);
+    assert.ok(!html.includes('display:none'));
   });
 
   const failed = results.filter((r) => !r[1]).length;
