@@ -830,7 +830,11 @@ ipcMain.handle('peek:scan', (_e, opts) => {
   try {
     const dir = path.join(CLI, 'src', 'peek');
     delete require.cache[require.resolve(path.join(dir, 'scan.js'))];
-    return require(dir).scan(opts || {});
+    const report = require(dir).scan(opts || {});
+    // Additive: the original report is untouched; `view` carries the mini-bar geometry.
+    let view = null;
+    try { view = analytics.peekView(report); } catch { /* the renderer falls back to the plain rows */ }
+    return view ? { ...report, view } : report;
   } catch (e) { return { error: String((e && e.message) || e), harnesses: [], totals: {} }; }
 });
 ipcMain.handle('open:external', (_e, url) => {

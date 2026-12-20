@@ -284,6 +284,60 @@ function effortView(norm) {
   };
 }
 
+// ---- savings peek (7.5) -----------------------------------------------------------
+
+// The peek runs locally over the user's own chat logs, so this needs no gateway route.
+// Input is the report `cheaper peek` already returns: harnesses[] with calls/downgradable/
+// dollarsSaved/examples[], and totals. Output adds geometry only; it invents no number.
+const PEEK_STATUS = ['supported', 'experimental'];
+const PEEK_TIERS = ['haiku', 'sonnet', 'opus'];
+
+function peekView(report) {
+  if (!report || typeof report !== 'object' || report.error) {
+    return { state: 'unavailable', message: String((report && report.error) || 'no result'), harnesses: [], opportunities: [] };
+  }
+  const hs = (Array.isArray(report.harnesses) ? report.harnesses : []).filter((h) => h && (h.calls || h.note || h.error));
+  const harnesses = hs.map((h) => {
+    const calls = isNum(h.calls) && h.calls > 0 ? h.calls : 0;
+    const down = isNum(h.downgradable) && h.downgradable > 0 ? Math.min(h.downgradable, calls) : 0;
+    const ratio = calls ? down / calls : null;
+    return {
+      key: cleanStr(String(h.label || ''), 60) || 'harness',
+      label: cleanStr(String(h.label || ''), 60) || 'Unknown',
+      status: PEEK_STATUS.includes(h.status) ? h.status : 'unsupported',
+      hasCalls: calls > 0,
+      ratioText: ratio === null ? '' : Math.round(ratio * 100) + '%',
+      // "tier moves", not "calls": scan.js documents that `downgradable` (tier rank) and the dollars
+      // (served MODEL) are different, non-nested populations, so the count must say what it counts.
+      countText: calls ? down + '/' + calls + ' tier moves' : '',
+      savedText: calls ? money(h.dollarsSaved) : '',
+      note: calls ? '' : String(h.note || h.error || '—').slice(0, 160),
+      geo: { down: ratio === null ? 0 : clampPct(r1(ratio * 100)) },
+      vals: [down, calls],
+      aria: String(h.label || 'harness') + ': ' + down + ' of ' + calls + ' calls could have used a cheaper model',
+    };
+  });
+  const ex = [];
+  for (const h of (Array.isArray(report.harnesses) ? report.harnesses : [])) {
+    for (const e of (h && Array.isArray(h.examples) ? h.examples : [])) if (e && isNum(e.saved)) ex.push(e);
+  }
+  ex.sort((a, b) => b.saved - a.saved);
+  const top = ex.slice(0, 5);
+  const biggest = top.length ? Math.max(top[0].saved, 0) : 0;
+  const opportunities = top.map((e) => ({
+    from: cleanStr(String(e.from || ''), 20), to: PEEK_TIERS.includes(e.to) ? e.to : '',
+    toLabel: cleanStr(String(e.to || ''), 20),
+    text: String(e.text || '').slice(0, 200), savedText: money(e.saved),
+    // Relative to the LARGEST entry, so the ranking is visual before it is numerical.
+    geo: { bar: biggest > 0 ? clampPct(r1((Math.max(e.saved, 0) / biggest) * 100)) : 0 },
+  }));
+  const ann = report.totals && report.totals.annualizedSaved;
+  return {
+    state: 'ok', animate: true, harnesses, opportunities,
+    annualText: isNum(ann) && ann > 0 ? 'At current run rate: ~' + money(ann) + '/yr projected' : '',
+  };
+}
+
 // ---- hold geometry steady between polls ----------------------------------------
 
 // The 3-second poll refreshes numbers, but bars only move (and re-animate) when the
@@ -370,5 +424,5 @@ function createClient({ get, token, now, ttlMs, staleMs }) {
 }
 
 module.exports = {
-  PATH, REL_CHANGE, MONEY_FLOOR, money, familyInfo, normalize, waterfallView, effortView, createPresenter, createClient,
+  PATH, REL_CHANGE, MONEY_FLOOR, money, familyInfo, normalize, waterfallView, effortView, peekView, createPresenter, createClient,
 };
