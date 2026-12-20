@@ -18,7 +18,7 @@ dependency, the existing dark tokens.
 |---|---|---|
 | 1 | **Model savings waterfall** (this doc's first section) | yes — `waterfall` |
 | 2 | **Reasoning-level comparison** (second section) | yes — `effortBreakdown` |
-| 3 | Savings-peek mini bars + micro bars | **no** — existing peek data |
+| 3 | **Savings-peek mini bars + micro bars** (third section) | **no** — existing peek data |
 | 4 | Tier-migration readiness card (paid only) | yes — `tierReadiness` |
 
 ## Architecture
@@ -111,19 +111,40 @@ question is how a family's levels compare with each other, not how Claude compar
   the same mechanism rather than a `max-width` media query, because a 258 px window and a 375 px one both match any
   phone-width query while their card widths differ by 117 px.
 
+## Savings peek upgrade (commit 3)
+
+Runs on the local peek report (`cheaper peek`), so it needs **no gateway route and no new IPC channel**: the
+existing `peek:scan` handler now returns the same report plus an additive `view` (`peekView`). Per harness: name +
+count, then a thin bar — amber = calls that would move to a cheaper tier, slate = the rest — with the dollars to the
+**right** of the bar. “Biggest opportunities” keep their rows and gain a 4 px micro bar scaled to the *largest*
+entry, so rank reads before the numbers. The annualized figure becomes a secondary line under the hero number
+(“At current run rate: ~$667/yr projected”), moved out of the second card so it is not shown twice. The `/analytics/v1`
+`harnessPeek` key is accepted by the validator but unused, as 7.5 specifies.
+
+* **The count is labelled “tier moves”, on purpose.** `cheaper-app/cli/src/peek/scan.js` documents that
+  `downgradable` (tier rank) and `dollarsSaved` (served model) are *different, non-nested populations*: a same-tier
+  swap (`claude-opus-4` → `claude-opus-5`) saves dollars with no tier move, and a tier move can save nothing. A bare
+  “10/40” beside “$4.20” is the pairing that file's `reconciling-downgradable-with-the-dollars` fix removed. So the
+  row says `10/40 tier moves`, a 0 % bar can sit beside real dollars (tested), and the card note adds “dollars also
+  include same-tier model swaps”.
+* **Fallback.** If the main process is older (no `view`) `renderPeek` renders the original text rows unchanged.
+
 ## Validation
 
-* `node scripts/test-analytics.js` — 58 behavioural tests (contract validation, geometry reconciliation,
+* `node scripts/test-analytics.js` — 71 behavioural tests (contract validation, geometry reconciliation,
   ordering, escalation, 5 % presenter rule, client cache/TTL/in-flight/failure states, HTML escaping, clamp,
   effort ordering / per-family scale / no-knob / unset / weak / loss / colour ramp).
 * **Mutation checks** (revert-and-restore, source diffed back to the original after each): TTL ignored,
   5 % → 50 %, `>` → `>=`, sort flipped, top-saving comparison flipped, 404 mapping, record cap removed,
   escaping removed, clamp removed, stagger index removed, “extra” label removed, entry-class release removed,
   DOM-skip removed; effort: level order flipped, per-family scale → fixed, weak flag off, no-knob label forced,
-  level summing → overwrite, loss flag off, hue/lightness clamp removed, stagger counter frozen — each turned
-  its named test red. One mutant (`saved` not zeroed on an escalation) was
+  level summing → overwrite, loss flag off, hue/lightness clamp removed, stagger counter frozen; peek: count clamp,
+  largest-relative scaling, annual guard, tier/status allow-lists, dollars-before-bar, entry-class release — each
+  turned its named test red (two mutants first survived, which found a missing assertion on the printed count and
+  two wrong mutation anchors; fixed). One mutant (`saved` not zeroed on an escalation) was
   *equivalent* (the 0..100 clamp already zeroes a negative) and is not a test gap.
-* **Rendered check** in a browser against a harness page (not Electron): the card is 222 px wide, bar 196 px,
+* **Rendered check** in a browser against a harness page — and, for the peek, the real `renderer/index.html` with a
+  stubbed `window.cheaper` bridge (not Electron): the card is 222 px wide, bar 196 px,
   slate 57 px + amber 139 px = 196 px for a $6.20 / $21.40 row; 375 px shows labels above bars; the effort card fits
   five levels in 36 px columns at 222 px (the widest label, `medium`, needed its font reduced to 10 px to stop touching its neighbour). The
   built-in browser pane freezes CSS transitions in its first frames, so settled geometry was read back with

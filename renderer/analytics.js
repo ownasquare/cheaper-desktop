@@ -73,6 +73,39 @@
     return head(title) + body + (view.note ? '<div class="note">' + esc(view.note) + '</div>' : '');
   }
 
+  // ---- savings peek (mini bars) -------------------------------------------------
+  const TIER_CLASS = ['haiku', 'sonnet', 'opus'];
+  const sdot = (st) => (st === 'supported' ? '<span style="color:var(--green)">●</span>'
+    : st === 'experimental' ? '<span style="color:var(--amber)">◐</span>' : '<span style="color:var(--mut)">○</span>');
+
+  // One row per harness: name and count on top, then a thin bar (amber = calls that could
+  // have used a cheaper model, slate = the rest) with the dollars to the RIGHT of the bar.
+  function peekHarnessesHtml(view, startIdx) {
+    let i = startIdx || 0;
+    return (view.harnesses || []).map((h) => {
+      if (!h.hasCalls) {
+        return '<div class="prow"><div class="vl"><span class="vf">' + sdot(h.status) + ' ' + esc(h.label) + '</span></div>'
+          + '<div class="vsub" style="white-space:normal">' + esc(h.note) + '</div></div>';
+      }
+      return '<div class="prow" role="img" aria-label="' + esc(h.aria) + '" style="--d:' + pc(h.geo.down) + ';--i:' + (i++) + '">'
+        + '<div class="vl"><span class="vf">' + sdot(h.status) + ' ' + esc(h.label) + '</span>'
+        + '<span class="vsub" style="margin:0" title="' + esc(h.ratioText) + ' of calls">' + esc(h.countText) + '</span></div>'
+        + '<div class="pbar"><div class="ptrk"><i></i></div><span class="pval">' + esc(h.savedText) + '</span></div></div>';
+    }).join('');
+  }
+
+  // Top opportunities, each with a micro bar scaled to the largest, so rank reads before numbers.
+  function peekOppsHtml(view, startIdx) {
+    let i = startIdx || 0;
+    return (view.opportunities || []).map((e) => {
+      const cls = TIER_CLASS.includes(e.to) ? e.to : 'fam';
+      return '<div class="prow" style="--m:' + pc(e.geo.bar) + ';--i:' + (i++) + '">'
+        + '<div class="orow"><span class="pill ' + cls + '">' + esc(e.from) + '→' + esc(e.toLabel) + '</span>'
+        + '<span class="otext">' + esc(e.text) + '</span><span class="amber">' + esc(e.savedText) + '</span></div>'
+        + '<div class="mbar"><i></i></div></div>';
+    }).join('');
+  }
+
   // ---- paint + poll -----------------------------------------------------------
   // `sigs` remembers the last HTML per container so an unchanged poll touches no DOM.
   // A view flagged animate starts every bar at zero width (the `pre` class) and releases
@@ -82,9 +115,15 @@
     const el = doc.getElementById(id);
     if (!el || sigs.get(id) === html) return;
     sigs.set(id, html);
-    if (animate) el.classList.add('pre');
     el.innerHTML = html;
-    if (animate) { void el.offsetWidth; el.classList.remove('pre'); }
+    if (animate) animateIn(el);
+  }
+  // Call straight after setting innerHTML, before anything can lay the new nodes out: the
+  // bars are styled at zero width (`pre`) for one forced reflow, then released to transition.
+  function animateIn(el) {
+    el.classList.add('pre');
+    void el.offsetWidth;
+    el.classList.remove('pre');
   }
 
   function render(doc, snap) {
@@ -115,5 +154,5 @@
     doc.addEventListener('visibilitychange', poll);
   }
 
-  return { esc, waterfallHtml, effortHtml, paint, render, start };
+  return { esc, waterfallHtml, effortHtml, peekHarnessesHtml, peekOppsHtml, animateIn, paint, render, start };
 });

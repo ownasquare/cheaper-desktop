@@ -119,23 +119,28 @@ function renderPeek(r){
   const hs=(r.harnesses||[]).filter(h=>h.calls||h.note||h.error);
   const ex=[]; (r.harnesses||[]).forEach(h=>(h.examples||[]).forEach(e=>ex.push(e)));
   ex.sort((a,b)=>b.saved-a.saved);
+  // `r.view` (src/analytics.js peekView) adds mini-bar geometry. Absent on an older main
+  // process, in which case the original text rows below render unchanged.
+  const V = (r.view && r.view.state==='ok' && window.CheaperViz) ? window.CheaperViz : null;
   $('peek-out').innerHTML = `
     <div class="grid" style="margin-top:12px">
       <div class="card"><div class="k">Could have saved</div><div class="v amber">${money(T.dollarsSaved)}</div>
-        <div class="k" style="margin-top:2px">${pct}% off · ${T.downgradable||0}/${T.calls||0} calls</div></div>
+        <div class="k" style="margin-top:2px">${pct}% off · ${T.downgradable||0}/${T.calls||0} calls</div>
+        ${V&&r.view.annualText?`<div class="k" style="margin-top:2px;text-transform:none;letter-spacing:0">${esc(r.view.annualText)}</div>`:''}</div>
       <div class="card"><div class="k">From you / sub-agents</div><div class="v">${(T.bySource||{}).user||0} / ${(T.bySource||{}).subagent||0}</div>
-        ${T.annualizedSaved!=null?`<div class="k" style="margin-top:2px">~${money(T.annualizedSaved)}/yr</div>`:''}</div>
+        ${T.annualizedSaved!=null&&!V?`<div class="k" style="margin-top:2px">~${money(T.annualizedSaved)}/yr</div>`:''}</div>
     </div>
     <div class="card" style="margin-top:2px">
-      ${hs.map(h=>`<div class="row"><span>${sdot(h.status)} ${esc(h.label)}</span>
+      ${V ? V.peekHarnessesHtml(r.view) : hs.map(h=>`<div class="row"><span>${sdot(h.status)} ${esc(h.label)}</span>
         <span style="color:var(--mut)">${h.calls?`${h.downgradable||0}/${h.calls} · ${money(h.dollarsSaved)}`:esc(h.note||h.error||'—')}</span></div>`).join('')}
     </div>
     ${ex.length?`<div class="card" style="margin-top:2px"><div class="k" style="margin-bottom:6px">Biggest opportunities</div>
-      ${ex.slice(0,5).map(e=>`<div class="row" style="font-size:11.5px">
+      ${V ? V.peekOppsHtml(r.view, r.view.harnesses.length) : ex.slice(0,5).map(e=>`<div class="row" style="font-size:11.5px">
         <span class="pill ${esc(e.to)}">${esc(e.from)}→${esc(e.to)}</span>
         <span style="flex:1;margin:0 8px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(e.text)}</span>
         <span class="amber">${money(e.saved)}</span></div>`).join('')}</div>`:''}
-    <div class="note">Illustrative list prices; ratios drive the estimate. Install + run the gateway to measure the real thing.</div>`;
+    <div class="note">Illustrative list prices; ratios drive the estimate. Install + run the gateway to measure the real thing.${V?' Bars count calls that would move to a cheaper tier; dollars also include same-tier model swaps.':''}</div>`;
+  if(V) V.animateIn($('peek-out'));
 }
 async function runPeek(){
   $('peek-run').disabled=true; const old=$('peek-run').textContent; $('peek-run').textContent='Scanning…';

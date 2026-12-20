@@ -354,6 +354,59 @@ const payload = (waterfall, more) => ({ waterfall, ...(more || {}) });
     assert.strictEqual(s3.effort.animate, true, '+10% must re-animate');
   });
 
+  console.log('peek view');
+  const H = (o) => ({ label: 'Claude Code', status: 'supported', calls: 40, downgradable: 10, dollarsSaved: 4.2, examples: [], ...o });
+  const rep = (hs, totals) => ({ harnesses: hs, totals: totals || {} });
+  await test('mini bar = downgradable/calls, counted as "tier moves"; dollars come through untouched', () => {
+    const v = A.peekView(rep([H({})]));
+    assert.strictEqual(v.state, 'ok');
+    assert.strictEqual(v.harnesses[0].geo.down, 25);
+    assert.strictEqual(v.harnesses[0].countText, '10/40 tier moves');
+    assert.strictEqual(v.harnesses[0].ratioText, '25%');
+    assert.strictEqual(v.harnesses[0].savedText, '$4.20');
+  });
+  await test('dollars with zero tier moves: 0% bar, dollars still shown (the two sets are not nested)', () => {
+    const h = A.peekView(rep([H({ downgradable: 0, dollarsSaved: 1.2 })])).harnesses[0];
+    assert.strictEqual(h.geo.down, 0);
+    assert.strictEqual(h.savedText, '$1.20');
+    assert.strictEqual(h.countText, '0/40 tier moves');
+  });
+  await test('hostile counts are clamped: downgradable > calls cannot exceed 100%; negatives are 0', () => {
+    assert.strictEqual(A.peekView(rep([H({ downgradable: 99 })])).harnesses[0].geo.down, 100);
+    assert.strictEqual(A.peekView(rep([H({ downgradable: 99 })])).harnesses[0].countText, '40/40 tier moves', 'the printed count must be clamped too');
+    assert.strictEqual(A.peekView(rep([H({ downgradable: -5 })])).harnesses[0].geo.down, 0);
+    assert.strictEqual(A.peekView(rep([H({ downgradable: NaN })])).harnesses[0].geo.down, 0);
+  });
+  await test('a harness with no calls keeps its note and gets no bar; empty harnesses are dropped', () => {
+    const v = A.peekView(rep([H({ calls: 0, note: 'not installed' }), H({ label: 'Empty', calls: 0, note: '', error: '' })]));
+    assert.strictEqual(v.harnesses.length, 1);
+    assert.strictEqual(v.harnesses[0].hasCalls, false);
+    assert.strictEqual(v.harnesses[0].note, 'not installed');
+    assert.strictEqual(v.harnesses[0].savedText, '');
+  });
+  await test('unknown harness status degrades to "unsupported", never passes through', () => {
+    assert.strictEqual(A.peekView(rep([H({ status: '<b>x' })])).harnesses[0].status, 'unsupported');
+  });
+  await test('opportunities: top five across harnesses, micro bar relative to the LARGEST', () => {
+    const ex = (saved, to) => ({ from: 'opus', to: to || 'haiku', text: 't' + saved, saved });
+    const v = A.peekView(rep([H({ examples: [ex(8), ex(2), ex(1)] }), H({ label: 'Codex', examples: [ex(4), ex(3), ex(0.5)] })]));
+    assert.deepStrictEqual(v.opportunities.map((o) => o.savedText), ['$8.00', '$4.00', '$3.00', '$2.00', '$1.00']);
+    assert.deepStrictEqual(v.opportunities.map((o) => o.geo.bar), [100, 50, 37.5, 25, 12.5]);
+  });
+  await test('opportunity tier class is allow-listed; a non-saving entry draws a zero bar', () => {
+    const v = A.peekView(rep([H({ examples: [{ from: 'x', to: 'gpt-5', text: 'a', saved: 2 }, { from: 'x', to: 'haiku', text: 'b', saved: -1 }] })]));
+    assert.strictEqual(v.opportunities[0].to, '');
+    assert.strictEqual(v.opportunities[1].geo.bar, 0);
+  });
+  await test('annualised line: shown only for a positive finite figure, worded as a projection', () => {
+    assert.strictEqual(A.peekView(rep([H({})], { annualizedSaved: 1234 })).annualText, 'At current run rate: ~$1,234/yr projected');
+    for (const bad of [0, -3, NaN, null, undefined, '12']) assert.strictEqual(A.peekView(rep([H({})], { annualizedSaved: bad })).annualText, '');
+  });
+  await test('an error or empty report is "unavailable", not a chart', () => {
+    for (const bad of [null, undefined, { error: 'boom' }, 'x']) assert.strictEqual(A.peekView(bad).state, 'unavailable');
+    assert.strictEqual(A.peekView({ error: 'boom' }).message, 'boom');
+  });
+
   console.log('renderer builders (pure HTML)');
   const V = require(path.resolve(__dirname, '..', 'renderer', 'analytics.js'));
   const view = (recs) => A.waterfallView(A.normalize(payload(recs)));
@@ -450,6 +503,35 @@ const payload = (waterfall, more) => ({ waterfall, ...(more || {}) });
       rows: [{ familyKey: 'x', level: 'l', aria: '', hue: '1);}body{display:none', light: 9e9, spendText: '', savedText: '', geo: { spend: 1, save: 1 } }] });
     assert.ok(html.includes('--hue:0;--lt:90%'), html);
     assert.ok(!html.includes('display:none'));
+  });
+
+  console.log('renderer: peek bars');
+  const PVW = (hs, tot) => A.peekView({ harnesses: hs, totals: tot || {} });
+  await test('peek rows: amber width and stagger come from the view; dollars sit right of the bar', () => {
+    const html = V.peekHarnessesHtml(PVW([H({}), H({ label: 'Codex', downgradable: 20 })]));
+    assert.ok(html.includes('--d:25.0%;--i:0') && html.includes('--d:50.0%;--i:1'));
+    assert.ok(html.indexOf('class="ptrk"') < html.indexOf('class="pval"'), 'dollars must follow the bar');
+    assert.ok(html.includes('10/40 tier moves'));
+  });
+  await test('peek rows: label, note and status are escaped', () => {
+    const evil = '<img src=x onerror=1>';
+    const html = V.peekHarnessesHtml(PVW([H({ label: evil }), H({ label: evil, calls: 0, note: evil })]));
+    assert.ok(!html.includes('<img'));
+    assert.ok(html.includes('&lt;img'));
+  });
+  await test('peek opportunities: micro-bar width + continuing stagger; unknown tier class falls back', () => {
+    const v = PVW([H({ examples: [{ from: 'opus', to: 'haiku', text: 'x', saved: 4 }, { from: 'opus', to: 'bogus"><b>', text: 'y', saved: 2 }] })]);
+    const html = V.peekOppsHtml(v, v.harnesses.length);
+    assert.ok(html.includes('--m:100.0%;--i:1') && html.includes('--m:50.0%;--i:2'));
+    assert.ok(html.includes('class="pill haiku"') && html.includes('class="pill fam"'));
+    assert.ok(!html.includes('<b>'));
+  });
+  await test('animateIn(): zero-width class is on for exactly one reflow, then released', () => {
+    const log = [];
+    const el = { classList: { add: (c) => log.push('add:' + c), remove: (c) => log.push('remove:' + c) } };
+    Object.defineProperty(el, 'offsetWidth', { get() { log.push('reflow'); return 1; } });
+    V.animateIn(el);
+    assert.deepStrictEqual(log, ['add:pre', 'reflow', 'remove:pre']);
   });
 
   const failed = results.filter((r) => !r[1]).length;
