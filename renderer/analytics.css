@@ -1,0 +1,41 @@
+/* Savings-analytics visualizations (Workstream 7). Uses the dashboard's own tokens
+   (--card --line --fg --mut --amber --green --red) and adds only the two it lacks.
+
+   Design rule: the GAP is the hero. What you paid is a muted slate bar, what you would
+   have paid is the dim track behind it, and the difference is amber. Nothing here needs
+   a legend to say which colour is the saving.
+
+   Width rule: every card must read at 222px, so rows put the label ABOVE the bar and
+   nothing relies on side-by-side columns. The grid below never makes a card narrower. */
+:root{--slate:#5b6577;--track:#2b2b33}
+
+.viz{display:grid;grid-template-columns:repeat(auto-fit,minmax(222px,1fr));gap:10px;margin-bottom:14px}
+.viz>.card{min-width:0}
+.vh{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:8px}
+.vh h3{margin:0;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--mut)}
+.vt{font-size:12px;color:var(--amber);font-weight:650;white-space:nowrap}
+.vmsg{margin:14px 0;font-size:12px}
+
+.vrow{padding:6px 0;border-top:1px solid var(--line)}
+.vh+.vrow{border-top:0}
+.vl{display:flex;justify-content:space-between;gap:8px;font-size:12px;margin-bottom:4px}
+.vl .vf{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vl .vs{font-weight:650;color:var(--amber);white-space:nowrap}
+.vl .vs.neg{color:var(--red)}
+.vsub{font-size:11px;color:var(--mut);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Bars: four absolutely-positioned segments sharing one percent frame. The track is the
+   ceiling (what you would have paid); slate is what you paid; amber is the gap; red is an
+   escalation that cost MORE than the ceiling. */
+.vbar{position:relative;height:10px;border-radius:5px;overflow:hidden;background:transparent}
+.vbar i{position:absolute;top:0;bottom:0;display:block;
+  transition:width .3s ease;transition-delay:calc(var(--i,0) * 50ms)}
+.vbar .trk{left:0;width:var(--t);background:var(--track)}
+.vbar .act{left:0;width:var(--a);background:var(--slate)}
+.vbar .sav{left:var(--a);width:var(--s);background:var(--amber)}
+.vbar .ovr{left:calc(var(--a) - var(--o));width:var(--o);background:var(--red)}
+/* Entry state: every segment starts at zero width, then the class is removed and the
+   transition above carries it to its final width, 50ms later per row. */
+.pre .vbar i{width:0}
+
+@media (prefers-reduced-motion:reduce){.vbar i{transition:none}}
