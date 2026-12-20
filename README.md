@@ -24,7 +24,9 @@ Release, and uploads to Cloudflare R2 (dl.cheaper.app) via `.github/workflows/re
 
 ## Account & paid tier
 
-The tray has an Account section (sign in, plan, **Upgrade to Saver**, sign out) and the
+**Off by default** until the Own a Square backend exists: set `CHEAPER_PAID_TIER=1` (or `CHEAPER_ACCOUNT_API`) to enable it.
+
+When enabled, the tray has an Account section (sign in, plan, **Upgrade to Saver**, sign out) and the
 dashboard shows a tier badge and a savings-versus-fee card. Payment is never handled in
 this app: Upgrade opens the Own a Square checkout in your browser and the app only reads
 the resulting subscription. Tokens live in the OS keychain (`keytar`) and never reach the

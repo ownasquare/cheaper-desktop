@@ -4,6 +4,13 @@ Branch `fix/desktop-paid-tier` (cut from `main` at `e85c5c2`). Date: 2026-12-20.
 Every change is additive; install, uninstall, gateway lifecycle, deep-link and peek
 code is untouched apart from the deep-link allowlist gaining `account`.
 
+**Status: dormant by default, and not ready to ship as a live feature.** The whole
+account surface (tray rows, sign-in, upgrade, polling, keychain access) is OFF unless
+`CHEAPER_PAID_TIER=1` or `CHEAPER_ACCOUNT_API` is set (`account.enabled()`), because the
+Own a Square backend it talks to does not exist yet (item 2 below) and a visible
+"Sign in…" would always fail. To switch it on once the API ships, change the default in
+`enabled()` in `src/account.js`. With the flag off a user sees the app exactly as before.
+
 ## What changed, and why
 
 | Surface | Change | Why |
@@ -12,26 +19,35 @@ code is untouched apart from the deep-link allowlist gaining `account`.
 | `main.js` | `account` added to `DEEP_LINK_TABS`; account state; tray Account rows above the gateway rows; IPC `account:*`; sign-in poll; upgrade poll (5 s, 2 min); 24 h re-validation; session restored at launch | Spec workstreams 1, 3, 5 |
 | `preload.js` | Exactly three new bridge functions: `account(action)`, `subscription(opts)`, `upgrade()`. The ten original functions are unchanged. | Spec 2.3 / 3.3 |
 | `renderer/index.html` | Tier badge, Upgrade button, pitch line, `#account` section, savings-vs-fee card; metrics card renders whatever `by_tier` keys the gateway sends, falling back to the original H / S / O card for an old gateway | Spec workstreams 2, 4, 5 |
-| `package.json` / lock | `keytar ^7.9.0`; `build.files` now includes `src/**`; `check:account`, `test:account`, `test:main-account`; `npm test` runs all five scripts | `build.files` is an allowlist: without `src/**` the packaged app crashes at launch on `require('./src/account')` |
+| `package.json` / lock | `keytar ^7.9.0` (lock: 18 existing packages lose `dev`/`peer` flags because keytar's tree promotes them to production; `cheaper` link entry 0.3.0 -> 0.4.2 from the sibling's current version); `build.files` now includes `src/**`; `check:account`, `test:account`, `test:main-account`; `npm test` runs all five scripts | `build.files` is an allowlist: without `src/**` the packaged app crashes at launch on `require('./src/account')` |
 | `.github/workflows/release.yml` | One `npm test` step after `npm install`, before the build | The workflow ran **no** checks at all before; the spec's "runs alongside the other checks" had nothing to be alongside |
 | `scripts/check-deeplink.js` | Allowlist regex now includes `account`; asserts the renderer has an `#account` anchor | Spec 8.1 |
 | `scripts/check-account.js`, `test-account.js`, `test-main-account.js` (new) | Structural checks (40), `account.js` behaviour (28), `main.js` glue under a stubbed `electron` (14) | Spec 8.2, plus behavioural cover a structural check cannot give |
 
 ## Where the spec and the code disagreed (decisions taken)
 
-1. **`renderer/index.html` is not loaded by the app.** `main.js` loads the
-   gateway-served `/dashboard` page (`loadDashboard()` -> `dashUrl()`); nothing calls
-   `loadFile` and `renderer/` is only listed in `build.files`. The renderer work
-   is implemented as specified and verified in a browser against a stubbed
-   `window.cheaper`, but **users will not see it until the window loads it or the
-   gateway dashboard (`cheaper-app/cli/assets/gateway/app/dashboard.html`) adopts the
-   same markup**. The tray rows, IPC, polling and notification do work today.
-   `cheaper://account` is allowlisted and sets `#account` on whatever page is loaded;
-   the gateway dashboard has no such route yet.
-2. **No Own a Square subscription API exists in any sibling repo.** `cheaper-web`
-   is "phase one: a waitlist, nothing else". All URLs are assumed (table below) and
-   overridable with `CHEAPER_ACCOUNT_API`. Responses are validated field by field and
-   fail closed.
+1. **`renderer/index.html` is not loaded by the app, and that was deliberate.**
+   `win.loadFile(renderer/index.html)` was replaced by the gateway-health-gated
+   `loadURL(/dashboard)` in `c4a45bb`; `renderer/` is now only listed in `build.files`.
+   The renderer work is implemented as specified and was exercised in a browser against
+   a stubbed `window.cheaper`, but **no user can see it**. The preload is attached to
+   whatever page the window loads, so the gateway dashboard
+   (`cheaper-app/cli/assets/gateway/app/dashboard.html`) can already call
+   `window.cheaper.account()/subscription()/upgrade()`; the UI belongs there (or the
+   window must load a local page). That choice is the owner's. `cheaper://account` is
+   allowlisted as specified, but the dashboard's router (`TABS` at ~line 3805) falls back
+   to the Dashboard tab for an unknown hash, so the tray's manage row opens the web
+   account page instead of routing there.
+2. **No Own a Square subscription API exists.** Searched: all 38 entries of the
+   parent folder were listed; a repo-wide `grep -l` for MoneyPath / `/api/cheaper` /
+   "saver plan" outside this repo hit only unrelated Clenze artifacts; `cheaper-web`'s
+   `worker.mjs` says "No payments, no licences, no Stripe" and accepts waitlist
+   sign-ups only. It cites `docs/pricing/2026-12-20-phase-one-waitlist.md`, which is
+   not present in `cheaper-web/docs`. All URLs here are therefore assumed (table below),
+   overridable with `CHEAPER_ACCOUNT_API`; responses are validated field by field and
+   fail closed. **Fee mismatch:** the spec gives Team $129; `worker.mjs` says "$49 /
+   ~$99 tier prices". `FEES` follows the spec and is only a fallback for a subscription
+   object that carries no `priceMonthly`; reconcile before launch.
 3. **The spec has no sign-in flow**, yet `saveSession` needs a first token. Sign-in
    uses an RFC 8628-shaped device flow (no tokens in URLs, no deep-link changes).
 4. **Refresh failure.** The spec says clear the session on any refresh failure.
@@ -70,8 +86,8 @@ except for localhost, because the refresh token is a bearer credential).
 
 ## Validation (all run locally, Node 20.19.4)
 
-- `node scripts/check-deeplink.js` 35/35, `check-workflows.js` OK, `check-account.js` 40/40, `test-account.js` 28/28, `test-main-account.js` 14/14.
-- Red-green-red: 16 mutants against `account.js` / `main.js` / `preload.js` / `package.json` / renderer / workflow (first round) and 13 against the `main.js` glue (second round), each killed by the named check; baselines green. Mutations ran in a scratch copy.
+- `node scripts/check-deeplink.js` 35/35, `check-workflows.js` OK, `check-account.js` 44/44, `test-account.js` 30/30, `test-main-account.js` 16/16.
+- Red-green-red in a scratch copy, each mutant killed by the named check, baselines green: 16 (account/preload/package/renderer/workflow), 13 (`main.js` glue), 9 (default-off gate and manage route; one survivor, the tray row routing, was exposed and fixed by clicking the real tray item).
 - Renderer driven in the in-app browser against a stub bridge: free + peek (pitch, fee card, Upgrade), paid (net-positive, no Upgrade), signed out (Sign in), celebration, legacy `by_tier` shape (H / S / O kept), new shape with `families` (hostile colour value dropped, HTML in `reason` escaped).
 
 ## Not verified

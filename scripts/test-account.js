@@ -274,9 +274,24 @@ function setup(routes, keytar) {
     assert.strictEqual(account.computeComparison({ totals: peek(100, 80), sinceDays: 30, tier: 'saver', feeOverride: null }).fee, 19, 'null price falls back to the table');
   });
 
+  await test('enabled() is OFF by default and turns on only via CHEAPER_PAID_TIER=1 or CHEAPER_ACCOUNT_API', async () => {
+    const on = (env) => { account.configure({ keytar: memKeytar(), fetch: fakeFetch({}), now: () => NOW, env }); return account.enabled(); };
+    assert.strictEqual(on({}), false);
+    assert.strictEqual(on({ CHEAPER_PAID_TIER: '0' }), false);
+    assert.strictEqual(on({ CHEAPER_PAID_TIER: 'true' }), false, 'only the literal 1 enables it');
+    assert.strictEqual(on({ CHEAPER_PAID_TIER: '1' }), true);
+    assert.strictEqual(on({ CHEAPER_ACCOUNT_API: 'https://example.test' }), true);
+  });
+
+  await test('manage URL is a plain web page carrying no identifier or token', async () => {
+    setup(); await account.saveSession(SESSION());
+    const u = new URL(account.buildManageUrl());
+    assert.strictEqual(u.pathname, '/cheaper/account'); assert.strictEqual(u.search, '');
+  });
+
   const failed = results.filter(([, ok]) => !ok).length;
   // Vacuity floor: an empty run must not read as a pass.
-  if (results.length < 20) { console.error(`\n  only ${results.length} tests ran; expected at least 20`); process.exit(1); }
+  if (results.length < 22) { console.error(`\n  only ${results.length} tests ran; expected at least 22`); process.exit(1); }
   console.log(failed ? `\n  ${failed} of ${results.length} FAILED` : `\n  all ${results.length} account tests passed`);
   process.exit(failed ? 1 : 0);
 })();

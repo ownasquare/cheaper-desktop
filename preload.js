@@ -4,6 +4,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 const ACCOUNT_CHANNELS = {
   load: 'account:load', refresh: 'account:refresh', clear: 'account:clear', signin: 'account:signin',
+  manage: 'account:manage',
 };
 
 contextBridge.exposeInMainWorld('cheaper', {

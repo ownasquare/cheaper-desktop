@@ -191,6 +191,7 @@ function tierPill(key){
 let ACCT = null, LAST_PEEK = null, celebrateTimer = null;
 const cap = (t)=> t ? t.charAt(0).toUpperCase()+t.slice(1) : '';
 function renderHeader(a, cmp){
+  if(a && a.enabled===false){ ['tier-badge','upgrade-btn','pitch'].forEach(id=>{ $(id).hidden=true; }); return; }
   const paid = a && a.signedIn && a.tier!=='free';
   const badge = $('tier-badge');
   badge.hidden = !(a && a.signedIn);
@@ -231,6 +232,7 @@ function renderFee(cmp){
     </div>${sub?`<div class="note" style="font-size:12px">${esc(sub)}</div>`:''}`;
 }
 function renderAccount(a){
+  if(a && a.enabled===false){ $('account-btns').innerHTML=''; $('account-out').innerHTML='<div class="no">Paid plans are not available in this build yet. Free-tier analytics are unaffected.</div>'; return; }
   const btns = $('account-btns'); btns.innerHTML='';
   const add=(id,label,fn,cls)=>{ const b=document.createElement('button'); b.id=id; b.textContent=label; if(cls) b.className=cls; b.onclick=fn; btns.appendChild(b); };
   if(!a || !a.signedIn){
@@ -247,6 +249,7 @@ function renderAccount(a){
      ${sub&&sub.renewsAt?`<div class="st"><span>Renews</span><span>${esc(new Date(sub.renewsAt).toLocaleDateString())}</span></div>`:''}
      ${a.persisted===false?'<div class="note">Keychain unavailable: you will need to sign in again after restarting.</div>':''}`;
   if(a.tier==='free') add('account-upgrade','Upgrade to Saver', ()=>window.cheaper.upgrade(), 'primary');
+  else add('manage-btn','Manage plan', ()=>window.cheaper.account('manage'));
   if(a.upgradePollTimedOut) add('sub-refresh','Refresh subscription', async()=>{ await window.cheaper.subscription({refresh:true}); renderAll(); });
   add('signout-btn','Sign out', async()=>{ await window.cheaper.account('clear'); renderAll(); }, 'danger');
 }
@@ -257,7 +260,7 @@ async function renderAll(){
     ACCT = r.account;
     renderHeader(r.account, r.comparison);
     renderAccount(r.account);
-    renderFee(r.comparison);
+    if(r.account && r.account.enabled===false) $('fee-card').innerHTML=''; else renderFee(r.comparison);
   }catch(e){ $('account-out').innerHTML='<div class="no">'+esc(String(e))+'</div>'; }
 }
 if(window.cheaper && window.cheaper.upgrade) $('upgrade-btn').onclick = ()=>window.cheaper.upgrade();

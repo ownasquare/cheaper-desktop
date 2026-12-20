@@ -66,7 +66,7 @@ let clock = Date.parse('2026-12-20T12:00:00Z');
 const state = { subTier: 'free', devicePolls: 0, calls: [] };
 const sessionBody = (tier) => ({ accountId: 'acct_9', email: 'me@example.com', tier, expiresAt: new Date(clock + 3600e3).toISOString(), refreshToken: 'RT-SECRET', accessToken: 'AT-SECRET' });
 account.configure({
-  keytar: kt, now: () => clock, env: {},
+  keytar: kt, now: () => clock, env: { CHEAPER_PAID_TIER: '1' },
   fetch: async (url, init) => {
     const p = new URL(url).pathname; state.calls.push(p);
     const mk = (status, body) => ({ status, ok: status >= 200 && status < 300, json: async () => body });
@@ -156,7 +156,7 @@ const settle = async () => { for (let i = 0; i < 6; i++) await flush(); };
     assert.ok(liveTimers(5000).length >= 1);
   });
 
-  await test('poll sees the new plan -> tier flips, celebration window, notification, tray swaps Upgrade for Account…', async () => {
+  await test('poll sees the new plan -> tier flips, celebration window, notification, tray swaps Upgrade for Manage plan…', async () => {
     state.subTier = 'saver';
     const poll = liveTimers(5000).slice(-1)[0];
     await poll.fn(); await settle();
@@ -164,7 +164,7 @@ const settle = async () => { for (let i = 0; i < 6; i++) await flush(); };
     assert.strictEqual(a.tier, 'saver');
     assert.ok(a.celebrateUntil > Date.now(), 'celebration window set');
     assert.strictEqual(rec.notes.length, 1); assert.ok(/Saver/.test(rec.notes[0].title));
-    assert.ok(labels().includes('Plan: Saver') && labels().includes('Account…') && !labels().includes('Upgrade to Saver'));
+    assert.ok(labels().includes('Plan: Saver') && labels().includes('Manage plan…') && !labels().includes('Upgrade to Saver'));
     assert.strictEqual(poll.cleared, true, 'upgrade poll stopped');
     assert.strictEqual(JSON.parse(kt.m.get('cheaper-desktop/session')).tier, 'saver', 'new tier persisted');
     assert.ok(rec.sent.includes('cheaper:changed'), 'renderer was told to re-render');
@@ -200,6 +200,36 @@ const settle = async () => { for (let i = 0; i < 6; i++) await flush(); };
     assert.ok(labels().includes('Sign in…'));
   });
 
+  await test('signed-in paid user gets Manage plan…, which opens the web page, not cheaper://account', async () => {
+    state.subTier = 'saver'; state.devicePolls = 0; rec.open.length = 0;
+    await H('account:signin'); const sp = liveTimers(5000).slice(-1)[0]; await sp.fn(); await settle(); await sp.fn(); await settle();
+    await H('account:refresh'); await settle();
+    assert.strictEqual((await H('account:load')).tier, 'saver');
+    assert.ok(labels().includes('Manage plan…') && !labels().includes('Account…'));
+    rec.open.length = 0;
+    assert.deepStrictEqual(await H('account:manage'), { ok: true });
+    assert.deepStrictEqual(rec.open, ['https://ownasquare.com/cheaper/account']);
+    rec.open.length = 0;
+    rec.menu.find((i) => i.label === 'Manage plan…').click(); // the tray row itself, not just the IPC
+    assert.deepStrictEqual(rec.open, ['https://ownasquare.com/cheaper/account']);
+  });
+
+  await test('DEFAULT OFF: with no flag set there are no Account rows, no sign-in, no upgrade, no network', async () => {
+    await H('account:clear'); await settle();
+    account.configure({ env: {} });
+    try {
+      const before = state.calls.length;
+      await H('account:clear'); await settle(); // forces a tray rebuild
+      assert.ok(!labels().some((l) => /Sign in|Upgrade|Manage plan|Plan:/.test(l)), JSON.stringify(labels()));
+      assert.ok(labels().includes('Open Cheaper…'), 'the rest of the tray is untouched');
+      assert.deepStrictEqual(await H('account:signin'), { ok: false, reason: 'disabled' });
+      assert.deepStrictEqual(await H('account:upgrade'), { ok: false, reason: 'disabled' });
+      assert.deepStrictEqual(await H('account:manage'), { ok: false, reason: 'disabled' });
+      assert.strictEqual((await H('account:load')).enabled, false);
+      assert.strictEqual(state.calls.length, before, 'no request left the machine');
+    } finally { account.configure({ env: { CHEAPER_PAID_TIER: '1' } }); }
+  });
+
   await test('the 24h re-validation timer is armed', async () => {
     assert.ok(liveTimers(24 * 60 * 60 * 1000).length >= 1);
   });
@@ -217,7 +247,7 @@ const settle = async () => { for (let i = 0; i < 6; i++) await flush(); };
   global.setInterval = realSetInterval; global.clearInterval = realClearInterval;
   fs.rmSync(TMP, { recursive: true, force: true });
   const failed = results.filter((x) => !x).length;
-  if (results.length < 14) { console.error(`\n  only ${results.length} tests ran; expected at least 14`); process.exit(1); }
+  if (results.length < 16) { console.error(`\n  only ${results.length} tests ran; expected at least 16`); process.exit(1); }
   console.log(failed ? `\n  ${failed} of ${results.length} FAILED` : `\n  all ${results.length} main.js account tests passed`);
   process.exit(failed ? 1 : 0);
 })();

@@ -112,8 +112,18 @@ const checks = [
   ['renderer: falls back to the three-tier card for an old gateway', /KNOWN_TIERS/.test(html) && /H \/ S \/ O/.test(html)],
   ['renderer: guards an older preload without subscription()', /window\.cheaper\.subscription\)\s*\{\s*return/.test(html)],
 
+  // dormant until a backend exists
+  ['account.enabled() exists and is OFF with an empty environment', (() => {
+    if (!account || typeof account.enabled !== 'function') return false;
+    account.configure({ env: {}, keytar: null });
+    return account.enabled() === false;
+  })()],
+  ['the tray only builds Account rows when enabled', /account\.enabled\(\) \? \[\.\.\.accountMenuItems\(\)/.test(main)],
+  ['initAccount() returns before touching the keychain when disabled', /async function initAccount\(\) \{\s*if \(!account\.enabled\(\)\) return;/.test(main)],
+  ['the tray never routes users to cheaper://account (the dashboard has no such route)', !/handleDeepLink\('cheaper:\/\/account'\)/.test(main)],
+
   // main.js wiring
-  ['main.js handles every account IPC channel', ['account:load', 'account:refresh', 'account:clear', 'account:signin', 'account:subscription', 'account:upgrade']
+  ['main.js handles every account IPC channel', ['account:load', 'account:refresh', 'account:clear', 'account:signin', 'account:subscription', 'account:upgrade', 'account:manage']
     .every((c) => main.includes("'" + c + "'"))],
   ['tray menu has an Account section built from session state', /accountMenuItems\(\)/.test(main) && /Upgrade to Saver/.test(main)],
   ['session is restored on launch', /initAccount\(\)/.test(main) && /24 \* 60 \* 60 \* 1000/.test(main)],

@@ -489,8 +489,7 @@ function refreshMenu() {
   const up = isGatewayUp();
   const updateItem = updateMenuItem();
   tray.setContextMenu(Menu.buildFromTemplate([
-    ...accountMenuItems(),
-    { type: 'separator' },
+    ...(account.enabled() ? [...accountMenuItems(), { type: 'separator' }] : []),
     { label: up ? 'Gateway: running' : 'Gateway: stopped', enabled: false },
     { type: 'separator' },
     { label: 'Open Cheaper…', click: showWindow },
@@ -612,6 +611,7 @@ let acctRevalidate = null;
 function accountView() {
   const v = account.publicView(acctSession);
   return {
+    enabled: account.enabled(),
     signedIn: !!v,
     ...(v || {}),
     tier: v ? v.tier : 'free',
@@ -641,7 +641,9 @@ function accountMenuItems() {
     { label: tier === 'free' ? 'Plan: Free' : `Plan: ${cap(tier)}`, enabled: false },
   ];
   if (tier === 'free') items.push({ label: 'Upgrade to Saver', click: () => beginUpgrade() });
-  else items.push({ label: 'Account…', click: () => handleDeepLink('cheaper://account') });
+  // The gateway dashboard has no #account route (an unknown hash lands on its
+  // Dashboard tab), so "manage" goes to the web page rather than to cheaper://account.
+  else items.push({ label: 'Manage plan…', click: () => beginManage() });
   items.push({ label: 'Sign out', click: () => signOut() });
   return items;
 }
@@ -668,8 +670,15 @@ function notify(title, body) {
   try { if (Notification.isSupported()) new Notification({ title, body }).show(); } catch { /* cosmetic */ }
 }
 
+function beginManage() {
+  if (!account.enabled()) return { ok: false, reason: 'disabled' };
+  try { openExternalHttps(account.buildManageUrl()); return { ok: true }; }
+  catch (e) { return { ok: false, reason: String((e && e.message) || e) }; }
+}
+
 // Device-code sign-in: open the verification page, poll until approved/denied/expired.
 async function beginSignIn() {
+  if (!account.enabled()) return { ok: false, reason: 'disabled' };
   if (signInPoll || acctInfo.signInPending) return { ok: false, reason: 'in-progress' };
   const d = await account.startDeviceSignIn();
   if (d.error) {
@@ -716,6 +725,7 @@ async function refreshSubscription() {
 // renders in Electron), then poll the subscription read-only every 5s for up to 2
 // minutes. We cannot observe the external browser closing, so polling starts on click.
 function beginUpgrade() {
+  if (!account.enabled()) return { ok: false, reason: 'disabled' };
   if (!acctSession) return { ok: false, reason: 'signed-out' };
   let url;
   try { url = account.buildCheckoutUrl(acctSession.accountId, 'saver'); }
@@ -757,6 +767,7 @@ function startUpgradePoll() {
 // re-validate every 24h. A definitive rejection logs the user out (account.js clears
 // the keychain entry); a transient failure keeps the stored login.
 async function initAccount() {
+  if (!account.enabled()) return; // dormant: no keychain access, no timers, no network
   try {
     const s = await account.freshSession();
     if (s) { acctSession = s; notifyChanged(); refreshSubscription(); }
@@ -808,6 +819,7 @@ ipcMain.handle('account:subscription', async (_e, opts) => {
   return { account: accountView(), subscription: sub, comparison };
 });
 ipcMain.handle('account:upgrade', () => beginUpgrade());
+ipcMain.handle('account:manage', () => beginManage());
 
 // Savings peek: the self-contained peek engine ships inside the bundled CLI, so
 // it runs in-process here (read-only, fast) and returns the same report the

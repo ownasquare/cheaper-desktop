@@ -36,6 +36,7 @@ const PATHS = {
   device: '/api/cheaper/device',
   subscription: '/api/cheaper/subscription',
   checkout: '/cheaper/checkout',
+  manage: '/cheaper/account',
 };
 const REQUEST_TIMEOUT_MS = 10000;
 // A session this close to expiry is treated as expired, so a request never goes out
@@ -86,6 +87,17 @@ function apiBase() {
   return u.origin;
 }
 const endpoint = (name) => apiBase() + PATHS[name];
+
+// OFF BY DEFAULT. When this was written the Own a Square side of the paid tier did not
+// exist (cheaper-web is a waitlist: "No payment processing yet"), so a visible
+// "Sign in…" would always fail against the live domain. The whole account surface --
+// tray rows, sign-in, upgrade, polling, keychain access -- stays dormant until either
+// CHEAPER_PAID_TIER=1 or CHEAPER_ACCOUNT_API is set. Flip the default here once the
+// backend ships.
+function enabled() {
+  const e = deps.env || {};
+  return e.CHEAPER_PAID_TIER === '1' || !!e.CHEAPER_ACCOUNT_API;
+}
 
 // ---- validation -------------------------------------------------------------
 
@@ -249,6 +261,10 @@ function buildCheckoutUrl(accountId, tier) {
   return u.toString();
 }
 
+// Where a signed-in user manages or downgrades their plan: a web page, opened in the
+// OS browser. Carries no identifier at all -- the web session identifies the user.
+function buildManageUrl() { return new URL(PATHS.manage, apiBase() + '/').toString(); }
+
 // ---- device sign-in (RFC 8628 shaped) --------------------------------------
 // The spec defines no sign-in flow, and deep-link changes are out of scope, so
 // sign-in uses the device-authorization pattern: ask the server for a device code,
@@ -333,7 +349,7 @@ module.exports = {
   // the four the spec names
   saveSession, loadSession, clearSession, refreshSession,
   // everything else the main process needs
-  freshSession, fetchSubscription, buildCheckoutUrl,
+  freshSession, fetchSubscription, buildCheckoutUrl, buildManageUrl, enabled,
   startDeviceSignIn, pollDeviceSignIn,
   computeComparison, publicView, normalizeSession, isPersisted, isExpired,
   TIERS, FEES, SERVICE,
