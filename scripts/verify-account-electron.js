@@ -59,6 +59,15 @@ try {
     { encoding: 'utf8' }).split('\n').map((s) => s.trim()).filter(Boolean).join(':');
 } catch { /* the gateway will fail to start and the run says so */ }
 
+// A gateway left over from an earlier run (app.exit() skips 'before-quit', so the child it
+// spawned can outlive it) would answer /healthz with a valid identity, main.js would adopt
+// it, and this script would then test a STALE dashboard with a token that is not its own --
+// which looks exactly like "the Account tab never appeared". Refuse to run beside one.
+try {
+  const busy = execFileSync('lsof', ['-nP', '-iTCP:' + PORT, '-sTCP:LISTEN', '-t'], { encoding: 'utf8' }).trim();
+  if (busy) { console.error('  port ' + PORT + ' is already bound (pid ' + busy.split('\n')[0] + '); set VERIFY_PORT or stop that process'); process.exit(2); }
+} catch { /* lsof exits 1 when nothing listens: the port is free */ }
+
 process.env.HOME = HOME; process.env.USERPROFILE = HOME;
 process.env.CHEAPER_PORT = PORT;
 app.setPath('userData', path.join(HOME, 'userData'));
@@ -112,6 +121,10 @@ async function run() {
   trace('run(): waiting for the window');
   const win = await until(() => BrowserWindow.getAllWindows()[0], 30000, 'the window');
   trace('window exists');
+  // Everything the page logs, in the breadcrumb file: a thrown script error here is the
+  // difference between "the bridge is missing" and "the page died before using it".
+  win.webContents.on('console-message', (_e, level, message, line, src) => trace('page console[' + level + '] ' + String(message).slice(0, 300) + ' @' + String(src).split('/').pop() + ':' + line));
+  win.webContents.on('did-start-navigation', (_e, url, inPlace, isMain) => { if (isMain) trace('navigate ' + String(url).replace(/token=[^&#]*/, 'token=…')); });
   await until(() => win.webContents.getURL().startsWith(`http://localhost:${PORT}/dashboard`), 90000, 'the gateway dashboard to load in the window');
   await until(async () => (await ev(win, 'document.readyState')) === 'complete', 20000, 'document complete');
   trace('dashboard loaded');
@@ -132,7 +145,15 @@ async function run() {
   check('subscription() over real IPC returns no token', !/RT-STUB|AT-STUB|refreshToken|accessToken/.test(raw), raw);
 
   // Let the dashboard's own account code run (it polls on load and after peek).
-  await until(async () => (await ev(win, `!document.getElementById('accountTab').hidden`)), 20000, 'the Account tab to be revealed');
+  try {
+    await until(async () => (await ev(win, `!document.getElementById('accountTab').hidden`)), 20000, 'the Account tab to be revealed');
+  } catch (e) {
+    const diag = await ev(win, `window.cheaper.subscription({}).then(function(r){ return JSON.stringify({ enabled: r.account && r.account.enabled, signedIn: r.account && r.account.signedIn, tier: r.account && r.account.tier,
+      tabHidden: document.getElementById('accountTab').hidden, hash: location.hash, url: location.pathname }); }, function(err){ return 'subscription() rejected: ' + err; })`);
+    trace('DIAG ' + diag);
+    results.diag = diag;
+    throw e;
+  }
 
   // The REAL deep-link path: macOS open-url -> handleDeepLink -> location.hash.
   app.emit('open-url', { preventDefault() {} }, 'cheaper://account');
@@ -195,6 +216,8 @@ app.whenReady().then(async () => {
   for (const c of results.checks) console.log((c.ok ? '  ✓ ' : '  ✗ ') + c.name + (c.ok ? '' : '  -> ' + JSON.stringify(c.detail)));
   console.log(code ? '\n  FAILED (details in ' + OUT + ')' : '\n  all ' + results.checks.length + ' real-Electron checks passed (screenshots in ' + OUT + ')');
   trace('exiting ' + code);
+  // main.js stops the gateway it spawned on 'before-quit'; app.exit() does not emit it.
+  try { app.emit('before-quit'); } catch { /* best effort */ }
   app.exit(code);
   // app.exit() has been seen to leave the process alive under a detached session; do not
   // let a finished verification sit there holding a runner slot.

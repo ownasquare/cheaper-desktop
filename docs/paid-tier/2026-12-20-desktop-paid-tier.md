@@ -4,6 +4,13 @@ Branch `fix/desktop-paid-tier` (cut from `main` at `e85c5c2`). Date: 2026-12-20.
 Every change is additive; install, uninstall, gateway lifecycle, deep-link and peek
 code is untouched apart from the deep-link allowlist gaining `account`.
 
+**Where the UI lives (decided 2026-12-20): the gateway dashboard, and only there.** This repo
+contributes the bridge and the main-process module; the Account tab, tier badge, Upgrade
+pill, pitch line and savings-vs-fee card are in `cheaper-app`
+`cli/assets/gateway/app/dashboard.html` (branch `wt/desktop-account-ui`, commits `420e2e0`,
+`efa20ba`; see that repo's `docs/dashboard/2026-12-20-account-tab.md`). No local account page
+exists: the copy I first put in `renderer/index.html` (f344504) was removed in `4af35c6`.
+
 **Status: dormant by default, and not ready to ship as a live feature.** The whole
 account surface (tray rows, sign-in, upgrade, polling, keychain access) is OFF unless
 `CHEAPER_PAID_TIER=1` or `CHEAPER_ACCOUNT_API` is set (`account.enabled()`), because the
@@ -16,28 +23,27 @@ Own a Square backend it talks to does not exist yet (item 2 below) and a visible
 | Surface | Change | Why |
 | --- | --- | --- |
 | `src/account.js` (new) | `saveSession` / `loadSession` / `clearSession` / `refreshSession` over `keytar` (service `cheaper-desktop`), plus `freshSession`, `fetchSubscription`, `buildCheckoutUrl`, device sign-in, and the pure `computeComparison` | The only code that talks to the Own a Square subscription API. Tokens stay in the main process; `publicView()` is the only session shape allowed to reach a renderer. |
-| `main.js` | `account` added to `DEEP_LINK_TABS`; account state; tray Account rows above the gateway rows; IPC `account:*`; sign-in poll; upgrade poll (5 s, 2 min); 24 h re-validation; session restored at launch | Spec workstreams 1, 3, 5 |
+| `main.js` | `account` added to `DEEP_LINK_TABS`; account state; tray Account rows above the gateway rows (signed-in "Account…" goes through the existing `cheaper://account` deep link into the dashboard tab); IPC `account:*`; sign-in poll; upgrade poll (5 s, 2 min); 24 h re-validation; session restored at launch | Spec workstreams 1, 3, 5 |
 | `preload.js` | Exactly three new bridge functions: `account(action)`, `subscription(opts)`, `upgrade()`. The ten original functions are unchanged. | Spec 2.3 / 3.3 |
-| `renderer/index.html` | Tier badge, Upgrade button, pitch line, `#account` section, savings-vs-fee card; metrics card renders whatever `by_tier` keys the gateway sends, falling back to the original H / S / O card for an old gateway | Spec workstreams 2, 4, 5 |
+| `renderer/index.html` | **No account code** (added in f344504, removed in 4af35c6: the file is retired, the window loads the gateway dashboard). It still carries the unrelated Workstream 7 analytics from another session and the generic family-pill metrics card. | The account surface is the gateway dashboard |
 | `package.json` / lock | `keytar ^7.9.0` (lock: 18 existing packages lose `dev`/`peer` flags because keytar's tree promotes them to production; `cheaper` link entry 0.3.0 -> 0.4.2 from the sibling's current version); `build.files` now includes `src/**`; `check:account`, `test:account`, `test:main-account`; `npm test` runs all five scripts | `build.files` is an allowlist: without `src/**` the packaged app crashes at launch on `require('./src/account')` |
 | `.github/workflows/release.yml` | One `npm test` step after `npm install`, before the build | The workflow ran **no** checks at all before; the spec's "runs alongside the other checks" had nothing to be alongside |
-| `scripts/check-deeplink.js` | Allowlist regex now includes `account`; asserts the renderer has an `#account` anchor | Spec 8.1 |
-| `scripts/check-account.js`, `test-account.js`, `test-main-account.js` (new) | Structural checks (40), `account.js` behaviour (28), `main.js` glue under a stubbed `electron` (14) | Spec 8.2, plus behavioural cover a structural check cannot give |
+| `scripts/check-deeplink.js` | Allowlist regex includes `account`; asserts the window loads the gateway dashboard URL and never calls `loadFile` | Spec 8.1 |
+| `scripts/check-account.js`, `test-account.js`, `test-main-account.js` (new) | Structural checks (40), `account.js` behaviour (31), `main.js` glue under a stubbed `electron` (17) | Spec 8.2, plus behavioural cover a structural check cannot give |
+| `scripts/verify-account-electron.js` (new, manual) | Drives real Electron + the real gateway + the real dashboard with a stubbed keychain and Own a Square; refuses to run beside a stale gateway on its port | The one check that proves the bridge exists on the remote gateway page |
 
 ## Where the spec and the code disagreed (decisions taken)
 
 1. **`renderer/index.html` is not loaded by the app, and that was deliberate.**
    `win.loadFile(renderer/index.html)` was replaced by the gateway-health-gated
-   `loadURL(/dashboard)` in `c4a45bb`; `renderer/` is now only listed in `build.files`.
-   The renderer work is implemented as specified and was exercised in a browser against
-   a stubbed `window.cheaper`, but **no user can see it**. The preload is attached to
-   whatever page the window loads, so the gateway dashboard
-   (`cheaper-app/cli/assets/gateway/app/dashboard.html`) can already call
-   `window.cheaper.account()/subscription()/upgrade()`; the UI belongs there (or the
-   window must load a local page). That choice is the owner's. `cheaper://account` is
-   allowlisted as specified, but the dashboard's router (`TABS` at ~line 3805) falls back
-   to the Dashboard tab for an unknown hash, so the tray's manage row opens the web
-   account page instead of routing there.
+   `loadURL(/dashboard)` in `c4a45bb`. The account UI therefore lives in the gateway
+   dashboard. Electron attaches the preload to whatever page a window loads, including this
+   remote-origin one: proved in real Electron (`window.cheaper` present, 14 functions), so
+   no gateway route (`/api/account/status`) is needed or wanted -- it would hand a local HTTP
+   server a path to the keychain session. The dashboard's router falls back to Dashboard for
+   an unknown hash, so the Account tab joins its `TABS` only while the bridge reports the
+   paid tier enabled. `renderer/index.html` also holds another session's Workstream 7
+   analytics, which is an unreachable surface for the same reason (open question below).
 2. **No Own a Square subscription API exists.** Searched: all 38 entries of the
    parent folder were listed; a repo-wide `grep -l` for MoneyPath / `/api/cheaper` /
    "saver plan" outside this repo hit only unrelated Clenze artifacts; `cheaper-web`'s
@@ -86,19 +92,24 @@ except for localhost, because the refresh token is a bearer credential).
 
 ## Validation (all run locally, Node 20.19.4)
 
-- `node scripts/check-deeplink.js` 35/35, `check-workflows.js` OK, `check-account.js` 44/44, `test-account.js` 30/30, `test-main-account.js` 16/16.
-- Red-green-red in a scratch copy, each mutant killed by the named check, baselines green: 16 (account/preload/package/renderer/workflow), 13 (`main.js` glue), 9 (default-off gate and manage route; one survivor, the tray row routing, was exposed and fixed by clicking the real tray item).
-- Renderer driven in the in-app browser against a stub bridge: free + peek (pitch, fee card, Upgrade), paid (net-positive, no Upgrade), signed out (Sign in), celebration, legacy `by_tier` shape (H / S / O kept), new shape with `families` (hostile colour value dropped, HTML in `reason` escaped).
+- Desktop: `check-deeplink` 36, `check-workflows` OK, `check-account` 40, `test-account` 31, `test-main-account` 17, plus the other session's `test-analytics` / `test-main-analytics`, all passing.
+- **Real Electron, 14/14** (`scripts/verify-account-electron.js`, stubbed keychain + Own a Square, real `main.js`/preload/gateway/`dashboard.html` from the `cheaper-app` worktree): the window shows `http://localhost:PORT/dashboard`; `window.cheaper` exists on that remote page with exactly the 14 expected functions; `subscription()` over real IPC returns no token; `cheaper://account` (the real `open-url` path) activates the Account pane; badge reads Free; Upgrade visible; with $480/yr in `peek.json` the fee card shows $40.00/month and the honest pitch; a real click on Upgrade opens `https://ownasquare.com/cheaper/checkout?plan=saver&accountId=...` with no token; the native `keytar` module loads inside Electron. Screenshots were inspected. The first runs failed for three reasons that were mine, not the product's: a stale expectation of 13 bridge functions, an orphaned gateway from a previous run being adopted (now refused up front and stopped on exit), and a runner queue.
+- **Defect the real run found and fixed (455bee8):** a scan of zero calls rendered "$0.00" estimated savings directly beneath the dashboard's own "No dollar figure is claimed" banner. Zero calls is now "no figure".
+- Mutation (scratch copies, each mutant killed by the named check): 16 + 13 + 9 + 2 on the desktop side; 13 on the dashboard tests (baseline 14 passing).
+- Dashboard (in `cheaper-app`): `html.test.js` 144/144; Playwright `account.spec.js` 18/18 in `desktop-dark` and `desktop-light`.
+- **Pre-existing, not caused by this work:** `tests/e2e/a11y.spec.js` fails in `desktop-light` on all four existing tabs (`color-contrast`, `#provenance > b:nth-child(2)`, the red "catalog is over 45 days old" text). Control run at the unmodified base `53727da` (no account code, marker count 0): identical rule, node and 4/4 tabs. It is time-dependent (the catalog is dated 2026-09-09). The Account scan is scoped to its own elements and asserts `color-contrast` was evaluated on them.
 
 ## Not verified
 
-- Electron itself: no `node_modules` here, so the app was never launched, the tray never drawn, `keytar` never loaded against a real keychain.
-- Any real server (contract above is assumed), the Windows/Linux/macOS installers, the manual platform matrix in spec 8.3, and whether `electron-builder` packages `keytar` correctly on the four CI lanes (the lockfile was updated with `--package-lock-only --ignore-scripts`).
-- The gateway-side `families` field (shape assumed `{key: {label?, bg?, fg?}}`); it belongs to `cheaper-app`.
-- `npm test` through the npm wrapper (the heavy-run guard refused it); the five scripts were run directly with `node`.
+- A packaged app: the tray was never drawn or clicked in a real session (tray rows are tested under a stubbed `electron`), `keytar` was loaded but never read or written against the real keychain, and the installers and the manual platform matrix in spec 8.3 (macOS arm64/x64, Windows, Debian) were not run. Whether `electron-builder` packages `keytar` on the four CI lanes is unproven (needs a pushed `workflow_dispatch` dry run).
+- Any real server: the Own a Square contract above is assumed, and another session is deciding whether web ratifies or overrides it. Do not change the prices or response shapes until it answers.
+- The gateway-side `families` field (shape assumed); it belongs to `cheaper-app`.
+- `npm test` through the npm wrapper (the heavy-run guard refuses it); the scripts were run directly with `node`.
 
 ## Follow-ups
 
-- Decide where the account UI lives (gateway dashboard in `cheaper-app`, or make this window load a local page) — see item 1.
-- Build the Own a Square endpoints, or replace the assumed contract with the real one.
-- `cheaper-app`: add the `account` hash route and the `families` field to `/metrics`.
+- **Workstream 7 analytics live in the retired renderer** (another session, on this branch). Move them to the dashboard or accept an unreachable surface: the owner's call, and it affects that session's work.
+- Build the Own a Square endpoints, or replace the assumed contract with the real one; then flip `enabled()`'s default.
+- Fix the dashboard's stale-catalog warning contrast in light mode (`#provenance > b`), or refresh `model_prices.json`; it fails `a11y.spec.js` today.
+- `cheaper-app`: add the `families` field to `/metrics` if the vendor-family pills are wanted.
+- Merge the `cheaper-app` branch (`wt/desktop-account-ui`) after the pricing contract is settled; it is unpushed, and its worktree is still on disk until then.
