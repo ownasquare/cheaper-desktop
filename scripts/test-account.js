@@ -263,6 +263,16 @@ function setup(routes, keytar) {
     assert.strictEqual(account.computeComparison({ totals: peek(999, 50), sinceDays: 0, tier: 'free' }).monthly, null, 'all-history without an annualized figure is unmeasured, not guessed');
   });
 
+  await test('a scan that saw ZERO calls is "no figure", not "$0.00 saved" (absent is not zero)', async () => {
+    const none = account.computeComparison({ totals: { dollarsSaved: 0, annualizedSaved: 0, calls: 0, downgradable: 0 }, sinceDays: 0, tier: 'free' });
+    assert.strictEqual(none.monthly, null); assert.strictEqual(none.pitch, null);
+    assert.strictEqual(account.computeComparison({ totals: { dollarsSaved: 0, calls: 0 }, sinceDays: 30, tier: 'saver' }).state, 'paid-unmeasured');
+    // calls > 0 with nothing saved IS a measurement: $0.00 is honest there.
+    assert.strictEqual(account.computeComparison({ totals: { dollarsSaved: 0, annualizedSaved: 0, calls: 12, downgradable: 0 }, sinceDays: 0, tier: 'free' }).monthly, 0);
+    // an older peek.json without `calls` keeps the figure it has
+    assert.strictEqual(account.computeComparison({ totals: { annualizedSaved: 120 }, sinceDays: 0, tier: 'free' }).monthly, 10);
+  });
+
   await test('paid tiers: net = monthly - fee; positive/negative states; server price wins over the table', async () => {
     const pos = account.computeComparison({ totals: peek(100, 80), sinceDays: 30, tier: 'saver' });
     assert.deepStrictEqual([pos.state, pos.fee, pos.net], ['net-positive', 19, 81]);
@@ -291,7 +301,7 @@ function setup(routes, keytar) {
 
   const failed = results.filter(([, ok]) => !ok).length;
   // Vacuity floor: an empty run must not read as a pass.
-  if (results.length < 22) { console.error(`\n  only ${results.length} tests ran; expected at least 22`); process.exit(1); }
+  if (results.length < 23) { console.error(`\n  only ${results.length} tests ran; expected at least 23`); process.exit(1); }
   console.log(failed ? `\n  ${failed} of ${results.length} FAILED` : `\n  all ${results.length} account tests passed`);
   process.exit(failed ? 1 : 0);
 })();

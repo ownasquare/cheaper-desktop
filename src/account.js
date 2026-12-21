@@ -325,6 +325,12 @@ function computeComparison({ totals, sinceDays, tier, feeOverride } = {}) {
   let monthly = null;
   if (days > 0 && Number.isFinite(+T.dollarsSaved)) monthly = (+T.dollarsSaved / days) * 30;
   else if (days === 0 && Number.isFinite(+T.annualizedSaved)) monthly = +T.annualizedSaved / 12;
+  // A scan that saw NO calls measured nothing. Reporting its zero as "$0.00 saved" would
+  // be the absent-as-zero claim the dashboard's own "No dollar figure is claimed" banner
+  // exists to refuse, printed two inches below it. `calls` absent = an older peek.json:
+  // keep the figure it does carry.
+  const scanned = Number(T.calls);
+  if (T.calls !== undefined && T.calls !== null && Number.isFinite(scanned) && scanned === 0) monthly = null;
   if (monthly != null) monthly = cents(Math.max(0, monthly));
 
   const t = tierOf(tier);
