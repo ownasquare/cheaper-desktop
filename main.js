@@ -14,6 +14,8 @@ const { spawn, spawnSync } = require('child_process');
 // (npm start / electron .) there is no packaged resources dir and no
 // app-update.yml, so every autoUpdater call below is gated on app.isPackaged.
 const { autoUpdater } = require('electron-updater');
+// Savings-analytics view-models (Workstream 7): fetch /analytics/v1, validate, cache.
+const analytics = require('./src/analytics');
 
 const PORT = process.env.CHEAPER_PORT || '8787';
 let tray = null;
@@ -614,11 +616,56 @@ ipcMain.handle('peek:scan', (_e, opts) => {
   try {
     const dir = path.join(CLI, 'src', 'peek');
     delete require.cache[require.resolve(path.join(dir, 'scan.js'))];
-    return require(dir).scan(opts || {});
+    const report = require(dir).scan(opts || {});
+    // Additive: the original report is untouched; `view` carries the mini-bar geometry.
+    let view = null;
+    try { view = analytics.peekView(report); } catch { /* the renderer falls back to the plain rows */ }
+    return view ? { ...report, view } : report;
   } catch (e) { return { error: String((e && e.message) || e), harnesses: [], totals: {} }; }
 });
 ipcMain.handle('open:external', (_e, url) => {
   if (typeof url === 'string' && /^https?:\/\//.test(url)) shell.openExternal(url);
+});
+
+// --- savings analytics (Workstream 7) ---------------------------------------
+//
+// One cached client for the gateway's /analytics/v1. The renderer polls every 3s; the
+// first call waits for one (2.5s-limited) fetch and every later call is answered from
+// the cached copy while a refresh runs in the background, so a slow or dead gateway can
+// never stall the dashboard. The token travels as a header, never in the URL.
+function gatewayGetJson(routePath, token) {
+  return new Promise((resolve) => {
+    const fail = () => resolve({ status: 0, body: null });
+    const req = http.get({
+      host: 'localhost', port: PORT, path: routePath, timeout: 2500,
+      headers: token ? { 'x-cheaper-token': token } : {},
+    }, (res) => {
+      let body = '', size = 0;
+      res.on('data', (d) => {
+        size += d.length;
+        if (size > 1048576) { req.destroy(); fail(); return; } // a runaway response is a failure, not a parse
+        body += d;
+      });
+      res.on('end', () => {
+        let parsed = null;
+        try { parsed = JSON.parse(body); } catch { /* status alone still tells the story */ }
+        resolve({ status: res.statusCode || 0, body: parsed });
+      });
+      res.on('error', fail);
+    });
+    req.on('error', fail);
+    req.on('timeout', () => { req.destroy(); fail(); });
+  });
+}
+// Paid-only cards (tier readiness) ask this. The account/subscription layer owns the real
+// answer; until it is present this is false, so nothing paid is ever unlocked by accident.
+function isPaidTier() {
+  try { return typeof accountView === 'function' && accountView().tier !== 'free'; } catch { return false; }
+}
+const analyticsClient = analytics.createClient({ get: gatewayGetJson, token: dashToken, paid: isPaidTier });
+ipcMain.handle('analytics:get', async () => {
+  try { return await analyticsClient.snapshot(); }
+  catch (e) { return { state: 'gateway-down', message: 'Analytics are unavailable right now.', stale: false }; }
 });
 
 // --- lifecycle -------------------------------------------------------------

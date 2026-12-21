@@ -19,7 +19,9 @@
     "predist:linux": "node scripts/verify-bundle.js",
     "check:deeplink": "node scripts/check-deeplink.js",
     "check:workflows": "node scripts/check-workflows.js",
-    "test": "node scripts/check-deeplink.js && node scripts/check-workflows.js"
+    "test": "node scripts/check-deeplink.js && node scripts/check-workflows.js && node scripts/test-analytics.js && node scripts/test-main-analytics.js",
+    "test:analytics": "node scripts/test-analytics.js",
+    "test:main-analytics": "node scripts/test-main-analytics.js"
   },
   "devDependencies": {
     "@electron/notarize": "^2.5.0",
@@ -41,6 +43,7 @@
       "main.js",
       "preload.js",
       "renderer/**",
+      "src/**",
       "assets/**"
     ],
     "extraResources": [

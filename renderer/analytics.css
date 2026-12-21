@@ -1,0 +1,83 @@
+/* Savings-analytics visualizations (Workstream 7). Uses the dashboard's own tokens
+   (--card --line --fg --mut --amber --green --red) and adds only the two it lacks.
+
+   Design rule: the GAP is the hero. What you paid is a muted slate bar, what you would
+   have paid is the dim track behind it, and the difference is amber. Nothing here needs
+   a legend to say which colour is the saving.
+
+   Width rule: every card must read at 222px, so rows put the label ABOVE the bar and
+   nothing relies on side-by-side columns. The grid below never makes a card narrower. */
+:root{--slate:#5b6577;--track:#2b2b33}
+
+.viz{display:grid;grid-template-columns:repeat(auto-fit,minmax(222px,1fr));gap:10px;margin-bottom:14px}
+.viz>.card{min-width:0}
+.vh{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:8px}
+.vh h3{margin:0;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--mut)}
+.vt{font-size:12px;color:var(--amber);font-weight:650;white-space:nowrap}
+.vmsg{margin:14px 0;font-size:12px}
+
+.vrow{padding:6px 0;border-top:1px solid var(--line)}
+.vh+.vrow{border-top:0}
+.vl{display:flex;justify-content:space-between;gap:8px;font-size:12px;margin-bottom:4px}
+.vl .vf{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vl .vs{font-weight:650;color:var(--amber);white-space:nowrap}
+.vl .vs.neg{color:var(--red)}
+.vsub{font-size:11px;color:var(--mut);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Bars: four absolutely-positioned segments sharing one percent frame. The track is the
+   ceiling (what you would have paid); slate is what you paid; amber is the gap; red is an
+   escalation that cost MORE than the ceiling. */
+.vbar{position:relative;height:10px;border-radius:5px;overflow:hidden;background:transparent}
+.vbar i{position:absolute;top:0;bottom:0;display:block;
+  transition:width .3s ease;transition-delay:calc(var(--i,0) * 50ms)}
+.vbar .trk{left:0;width:var(--t);background:var(--track)}
+.vbar .act{left:0;width:var(--a);background:var(--slate)}
+.vbar .sav{left:var(--a);width:var(--s);background:var(--amber)}
+.vbar .ovr{left:calc(var(--a) - var(--o));width:var(--o);background:var(--red)}
+/* Entry state: every segment starts at zero width, then the class is removed and the
+   transition above carries it to its final width, 50ms later per row. */
+.pre .vbar i{width:0}
+
+/* Reasoning-level comparison. Vertical bars, two per level; columns share the row down to
+   36px each, so five levels fit a 222px card and a sixth makes the row a horizontal scroller
+   instead of squeezing the labels. (A viewport media query cannot do this: a 258px window
+   and a 375px one both match max-width:420px but have very different card widths.) */
+.efam{padding:6px 0;border-top:1px solid var(--line)}
+.vh+.efam{border-top:0}
+.ecols{display:flex;gap:4px;overflow-x:auto;padding-bottom:2px}
+.ecol{flex:1 1 0;min-width:36px;text-align:center}
+.ecol.nk{flex:1 1 auto}
+.epair{display:flex;align-items:flex-end;justify-content:center;gap:3px;height:56px;border-bottom:1px solid var(--line)}
+.ebar{display:block;width:12px;height:var(--h);border-radius:3px 3px 0 0;
+  transition:height .3s ease;transition-delay:calc(var(--i,0) * 50ms)}
+.ebar.sp{--h:var(--sp);background:hsl(var(--hue) 55% var(--lt))}
+.ebar.sv{--h:var(--sv);background:var(--amber)}
+.ebar.sv.ls{background:var(--red)}
+.pre .ebar{height:0}
+.elab{font-size:10px;letter-spacing:-.1px;color:var(--fg);margin-top:3px;white-space:nowrap}
+.eval{font-size:11px;font-weight:650;color:var(--amber);white-space:nowrap}
+.eval.weak{color:var(--red)}
+.evsub{font-size:10.5px;color:var(--mut);white-space:nowrap}
+
+/* Tier migration readiness: small pills that wrap naturally; the tint is the percentage. */
+.pills{display:flex;flex-wrap:wrap;gap:6px}
+.rpill{max-width:100%;padding:3px 9px;border-radius:999px;border:1px solid var(--line);font-size:11px;
+  overflow-wrap:anywhere;background:linear-gradient(90deg,rgba(255,138,52,.24) var(--p),transparent var(--p))}
+
+/* Savings peek: per-harness progress bars and ranked micro bars. Amber = could have used a
+   cheaper model; slate = could not. Dollars sit to the right of the bar. */
+.prow{padding:6px 0;border-bottom:1px solid var(--line)}
+.prow:last-child{border-bottom:0}
+.pbar{display:flex;align-items:center;gap:8px}
+.ptrk{position:relative;flex:1;min-width:0;height:8px;border-radius:4px;overflow:hidden;background:var(--slate)}
+.ptrk i{position:absolute;left:0;top:0;bottom:0;width:var(--d);background:var(--amber);
+  transition:width .3s ease;transition-delay:calc(var(--i,0) * 50ms)}
+.pval{flex:0 0 auto;min-width:44px;text-align:right;font-size:12px;font-weight:650;color:var(--amber)}
+.orow{display:flex;align-items:center;gap:8px;font-size:11.5px}
+.otext{flex:1;min-width:0;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mbar{height:4px;border-radius:2px;margin-top:4px;overflow:hidden;background:var(--track)}
+.mbar i{display:block;height:100%;width:var(--m);background:var(--amber);border-radius:2px;
+  transition:width .3s ease;transition-delay:calc(var(--i,0) * 50ms)}
+.pre .ptrk i,.pre .mbar i{width:0}
+
+@media (prefers-reduced-motion:reduce){.vbar i,.ebar,.ptrk i,.mbar i{transition:none}}
