@@ -240,12 +240,13 @@ function setup(routes, keytar) {
   // ---- savings vs fee -------------------------------------------------------
   const peek = (dollarsSaved, downgradable, extra) => ({ dollarsSaved, downgradable, calls: 500, ...(extra || {}) });
 
-  await test('free tier: pitch fires on measured data and says "paid for itself" only when true', async () => {
+  await test('free tier: pitch fires on measured data and carries no "pays for itself" verdict', async () => {
     const hi = account.computeComparison({ totals: peek(40, 50), sinceDays: 30, tier: 'free' });
     assert.strictEqual(hi.state, 'free'); assert.strictEqual(hi.monthly, 40);
-    assert.deepStrictEqual(hi.pitch, { monthly: 40, saverFee: 19, paysForItself: true });
+    assert.deepStrictEqual(hi.pitch, { monthly: 40, saverFee: 19 });
     const lo = account.computeComparison({ totals: peek(10, 50), sinceDays: 30, tier: 'free' });
-    assert.strictEqual(lo.pitch.paysForItself, false, '$10/mo does not pay for a $19 plan');
+    assert.deepStrictEqual(lo.pitch, { monthly: 10, saverFee: 19 }, 'same shape whatever the saving: no verdict field');
+    assert.ok(!('paysForItself' in lo.pitch) && !('paysForItself' in hi.pitch));
   });
 
   await test('free tier: no pitch at <=10 downgradable calls, zero savings, or no data', async () => {

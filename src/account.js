@@ -342,11 +342,13 @@ function computeComparison({ totals, sinceDays, tier, feeOverride } = {}) {
   let state = 'free';
   if (paid) state = net == null ? 'paid-unmeasured' : net >= 0 ? 'net-positive' : 'net-negative';
 
-  // Free-tier pitch. Fires only on the user's own measured data; the "would have
-  // paid for itself" sentence is added ONLY when the numbers actually support it.
+  // Free-tier pitch. Fires only on the user's own measured data. `monthly` is what routing
+  // ALREADY saves on the free plan, so it is never presented as what Saver adds and the pitch
+  // carries no "pays for itself" verdict (cheaper-web's pricing page makes the same point).
+  // The dashboard words the sentence; this only supplies the figure and the plan fee.
   let pitch = null;
   if (!paid && monthly != null && monthly > 0 && downgradable > PITCH_MIN_DOWNGRADABLE) {
-    pitch = { monthly, saverFee: FEES.saver, paysForItself: monthly >= FEES.saver };
+    pitch = { monthly, saverFee: FEES.saver };
   }
   return { tier: t, paid, state, monthly, fee, net, pitch };
 }

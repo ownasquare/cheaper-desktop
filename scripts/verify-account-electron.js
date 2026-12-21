@@ -188,7 +188,7 @@ async function run() {
   const view2 = await ev(win, `({ fee: document.getElementById('feeCard').innerText, pitch: document.getElementById('pitchLine').hidden ? null : document.getElementById('pitchLine').textContent })`);
   results.view2 = view2;
   check('with $480/yr measured, the fee card shows $40.00/month and the honest pitch',
-    /\$40\.00/.test(view2.fee) && /could have saved you \$40\.00 a month/.test(view2.fee) && /Saver plan would have paid for itself/.test(view2.fee), view2.fee);
+    /\$40\.00/.test(view2.fee) && /could have saved you \$40\.00 a month/.test(view2.fee) && /not what Saver adds/.test(view2.fee) && !/for itself/.test(view2.fee), view2.fee);
   check('the header pitch line shows the same sentence', !!view2.pitch && /\$40\.00 a month/.test(view2.pitch), view2.pitch);
   await shot(win, '02-account-with-savings.png');
 

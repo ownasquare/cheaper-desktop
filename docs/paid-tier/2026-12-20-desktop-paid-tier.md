@@ -69,9 +69,12 @@ Own a Square backend it talks to does not exist yet (item 2 below) and a visible
    `openExternal`, `onChanged`). `check-account.js` asserts the real ten + three.
 6. **Upgrade polling starts when the checkout opens**, not "after the browser
    closes": the OS gives no signal for that.
-7. **The "paid for itself" sentence is conditional.** It appears only when the user's
-   estimated monthly savings are at least the $19 Saver fee; below that the pitch shows
-   the savings figure alone. The pitch needs more than 10 downgradable calls and a
+7. **There is no "paid for itself" claim** (reworded 2026-12-21, owner's decision). The
+   estimated monthly saving is what routing already saves on the free plan, so crediting it
+   to Saver would overstate the paid plan; `cheaper-web`'s pricing page makes the same point.
+   `computeComparison` therefore returns `pitch: { monthly, saverFee }` with no verdict
+   field (it used to carry `paysForItself`), and the dashboard words the sentence ("That is
+   what routing already saves on the free plan, not what Saver adds."). The pitch needs more than 10 downgradable calls and a
    positive saving. Monthly savings is the peek window rescaled to 30 days
    (all-history: annualized / 12), labelled as an estimate.
 8. **`keytar` is a native module.** The repo already ruled out one native dependency
