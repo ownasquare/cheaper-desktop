@@ -1,0 +1,25 @@
+/* Feature toggles panel (renderer/features.js). Same tokens as index.html: --card --line --mut --amber --green. */
+#features .fhead{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px}
+#features .fsumline{color:var(--mut);font-size:12px}
+#features input[type=search]{width:100%;background:#0f0f12;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font-size:13px;margin-bottom:8px}
+#features .fgrp{border-top:1px solid var(--line)}
+#features .fgrp>summary{cursor:pointer;padding:8px 0;font-weight:600;font-size:13px;list-style:none}
+#features .fgrp>summary::-webkit-details-marker{display:none}
+#features .fgrp>summary::after{content:"▾";float:right;color:var(--mut)}
+#features .fgrp:not([open])>summary::after{content:"▸"}
+#features .fcount{color:var(--mut);font-weight:400;font-size:11px;margin-left:6px}
+#features .frow{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)}
+#features .frow.fdim{opacity:.7}
+#features .ftxt{min-width:0;flex:1}
+#features .fname{font-size:13px}
+#features .fsum{color:var(--mut);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#features .finfo{margin-left:6px;width:16px;height:16px;border-radius:50%;border:1px solid var(--line);background:transparent;color:var(--mut);font-size:10px;line-height:1;padding:0;cursor:pointer;flex:none}
+#features .ftip{margin-top:4px;max-height:96px;overflow:auto;background:#0f0f12;border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:11.5px;color:var(--mut)}
+#features .ftip p{margin:0 0 4px}
+#features .fsw{display:flex;flex:none}
+#features .fs{flex:none;padding:3px 9px;font-size:11.5px;border-radius:0;border-width:1px;border-left-width:0}
+#features .fs:first-child{border-left-width:1px;border-radius:7px 0 0 7px}
+#features .fs:last-child{border-radius:0 7px 7px 0}
+#features .fs.cur{background:var(--amber);border-color:var(--amber);color:#161007}
+#features .fs:disabled{cursor:not-allowed}
+#features .fmsg{color:var(--red)}

@@ -28,6 +28,7 @@ margin-top:10px;max-height:140px;overflow:auto}
 .note{color:var(--mut);font-size:11px;margin-top:8px}
 </style>
 <link rel="stylesheet" href="analytics.css">
+<link rel="stylesheet" href="features.css">
 </head>
 <body>
 <h1>Cheaper <span class="amber">— adaptive model routing</span></h1>
@@ -59,6 +60,13 @@ margin-top:10px;max-height:140px;overflow:auto}
   <div class="card" id="viz-waterfall"><div class="off vmsg">Loading…</div></div>
   <div class="card" id="viz-effort"><div class="off vmsg">Loading…</div></div>
   <div class="card" id="viz-readiness"><div class="off vmsg">Loading…</div></div>
+</div>
+
+<h2>Features</h2>
+<div class="card" id="features">
+  <div class="fhead"><span class="fsumline" id="f-sum"></span></div>
+  <input type="search" id="f-search" placeholder="Search features" aria-label="Search features">
+  <div id="f-list"><div class="off vmsg">Loading…</div></div>
 </div>
 
 <h2>Savings peek</h2>
@@ -187,4 +195,5 @@ async function tick(){
 })();
 </script>
 <script src="analytics.js"></script>
+<script src="features.js"></script>
 </body></html>

@@ -17,6 +17,9 @@ contextBridge.exposeInMainWorld('cheaper', {
   openExternal: (url) => ipcRenderer.invoke('open:external', url),
   // Savings analytics view-models (waterfall etc.), already validated + formatted in main.
   analytics: () => ipcRenderer.invoke('analytics:get'),
+  // Feature toggles: the gateway's feature list (validated in main) and a state change for one feature.
+  features: () => ipcRenderer.invoke('features:get'),
+  setFeature: (id, state) => ipcRenderer.invoke('features:set', id, state),
   // main -> renderer: state changed (install/uninstall/gateway toggled)
   onChanged: (cb) => ipcRenderer.on('cheaper:changed', () => cb()),
 });

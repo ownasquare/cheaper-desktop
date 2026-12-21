@@ -16,6 +16,8 @@ const { spawn, spawnSync } = require('child_process');
 const { autoUpdater } = require('electron-updater');
 // Savings-analytics view-models (Workstream 7): fetch /analytics/v1, validate, cache.
 const analytics = require('./src/analytics');
+// Feature toggles: the gateway's GET/PUT /api/v1/features, validated and cached in src/features.js.
+const features = require('./src/features');
 
 const PORT = process.env.CHEAPER_PORT || '8787';
 let tray = null;
@@ -666,6 +668,43 @@ const analyticsClient = analytics.createClient({ get: gatewayGetJson, token: das
 ipcMain.handle('analytics:get', async () => {
   try { return await analyticsClient.snapshot(); }
   catch (e) { return { state: 'gateway-down', message: 'Analytics are unavailable right now.', stale: false }; }
+});
+
+// --- feature toggles ----------------------------------------------------------
+//
+// The gateway lists every token-saving feature and layer at GET /api/v1/features and changes one with
+// PUT /api/v1/features/<id>. The PUT needs the header x-cheaper-admin: 1 (its CSRF guard) plus the dashboard
+// token; both travel as headers, never in the URL. Nothing is hard-coded here: a layer the gateway adds shows
+// up in the Features panel with its own switch.
+function gatewayPutJson(routePath, token, bodyObj) {
+  return new Promise((resolve) => {
+    const fail = () => resolve({ status: 0, body: null });
+    const payload = JSON.stringify(bodyObj);
+    const headers = { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload), 'x-cheaper-admin': '1' };
+    if (token) headers['x-cheaper-token'] = token;
+    const req = http.request({ host: 'localhost', port: PORT, path: routePath, method: 'PUT', timeout: 4000, headers }, (res) => {
+      let body = '', size = 0;
+      res.on('data', (d) => { size += d.length; if (size > 65536) { req.destroy(); fail(); return; } body += d; });
+      res.on('end', () => {
+        let parsed = null;
+        try { parsed = JSON.parse(body); } catch { /* the status alone still tells the story */ }
+        resolve({ status: res.statusCode || 0, body: parsed });
+      });
+      res.on('error', fail);
+    });
+    req.on('error', fail);
+    req.on('timeout', () => { req.destroy(); fail(); });
+    req.end(payload);
+  });
+}
+const featuresClient = features.createClient({ get: gatewayGetJson, put: gatewayPutJson, token: dashToken });
+ipcMain.handle('features:get', async () => {
+  try { return await featuresClient.snapshot(); }
+  catch (e) { return { state: 'gateway-down', message: 'Features are unavailable right now.', stale: false }; }
+});
+ipcMain.handle('features:set', async (_e, id, state) => {
+  try { return await featuresClient.set(id, state); }
+  catch (e) { return { ok: false, message: 'The change did not apply.', view: null }; }
 });
 
 // --- lifecycle -------------------------------------------------------------
