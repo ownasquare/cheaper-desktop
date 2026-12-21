@@ -184,14 +184,27 @@ inside the app, the paid-tier gate against a real account, and dark/light varian
 | 7.7 “laid out at 375 px” as a *separate* layout | one layout that already reads at 222 px; effort row scrolls when >5 levels |
 | 7.2 chart colours per level “from the vendor-family palette” | family hue × lightness ramp; savings stay amber everywhere |
 
+## Branch scope and the paid gate
+
+This work ships on its own branch cut from `main`, **without** the paid-tier / account work (`fix/desktop-paid-tier`, frozen
+pending web's billing ratification). Consequences, all deliberate:
+
+* There is **no `accountView()`** in this build, so `isPaidTier()` (`typeof accountView === 'function' && accountView().tier !== 'free'`)
+  is `false` and the tier-readiness card is **locked for everyone**. It fails closed; it cannot unlock by accident
+  (`scripts/test-main-analytics.js` mutation-tested: seam forced to `true` turns two tests red). The unlock path itself — a paid
+  `paid()` → pills — is covered at the unit level in `scripts/test-analytics.js`, and was exercised end-to-end against the real
+  `main.js` + a restored `saver` session on the paid-tier branch before the split (not re-run here).
+* `placeReadiness()` moves the card next to `#fee-card` only if that element exists; on this branch it does not, so the card stays in
+  the analytics grid.
+* **When the paid-tier branch lands**, merge it with this one and: keep both `test` chains in `package.json`; add `analytics` to
+  the preload allow-list in `scripts/check-account.js` (`ANALYTICS = ['analytics']`, plus a check wired to the fixed `analytics:get`
+  channel) — without that, its "preload exposes nothing else" check fails on the 14th bridge member (observed, baselined).
+
 ## Integration notes for the next person
 
-* **`renderer/index.html` is not what the window loads at `e85c5c2`.** `main.js` `showWindow()` →
-  `loadDashboard()` → `loadURLWithToken(dashUrl())` loads the gateway-served `/dashboard`; there is no
-  `loadFile`. I found no code path that loads `renderer/index.html`. Workstreams 1–6 and this one both build
-  on that file, so they are invisible to users until a decision is made about which surface the window shows.
-* Workstreams 1–6 were uncommitted in the main checkout (another session) when this was built, so this
-  branch touches `main.js`, `preload.js`, `package.json` and `renderer/index.html` in small separate hunks and
-  adds everything else as new files. `package.json` `test` gains `&& node scripts/test-analytics.js`, which will
-  conflict textually with their `test` line — keep both.
-* `package.json` `build.files` gains `src/**` (required: `main.js` now requires `./src/analytics`).
+* **`renderer/index.html` is not what the window loads.** `main.js` `showWindow()` → `loadDashboard()` → `loadURLWithToken(dashUrl())`
+  loads the gateway-served `/dashboard`; there is no `loadFile` (replaced in `c4a45bb`; `grep -c loadFile main.js` = 0, positive
+  control `grep -c loadURLWithToken main.js` ≥ 1). **These charts are therefore not visible to users until they are ported to
+  `cheaper-app`'s `dashboard.html` or the window loads a local page** — a product decision, not made here. The view-models, IPC
+  (`analytics:get`) and tests carry over unchanged; only `renderer/analytics.{js,css}` and the three containers in `index.html` move.
+* `package.json` `build.files` gains `src/**` (required: `main.js` requires `./src/analytics`).
