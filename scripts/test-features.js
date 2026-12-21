@@ -115,6 +115,27 @@ t('the panel is wired end to end: handlers, bridge, page, build list and the adm
   assert.ok(/features\.js/.test(read('renderer/index.html')) && /f-list/.test(read('renderer/index.html')));
   assert.ok(/renderer\/\*\*/.test(read('package.json')) && /src\/\*\*/.test(read('package.json')));
 });
+t('the panel colours meet 4.5:1 in the app palette; a locked row keeps its words and its selected state at full strength', () => {
+  const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
+  const css = read('renderer/features.css');
+  const tok = Object.fromEntries([...read('renderer/index.html').match(/:root\{([^}]*)\}/)[1].matchAll(/(--[a-z]+):(#[0-9a-f]{6})/gi)].map((m) => [m[1], m[2]]));
+  const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const lin = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+  const lum = (c) => 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+  const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  const mix = (fg, bg, a) => fg.map((v, i) => v * a + bg[i] * (1 - a));
+  const card = rgb(tok['--card']), field = rgb('#0f0f12');       // the search box and the info tip use this surface (features.css)
+  assert.ok(css.includes('#0f0f12'), 'the field surface in this test is the one features.css uses');
+  const pairs = [['text on the card', rgb(tok['--fg']), card], ['muted on the card', rgb(tok['--mut']), card],
+    ['muted on the tip and search surface', rgb(tok['--mut']), field], ['text in the search box', rgb(tok['--fg']), field],
+    ['error text on the card', rgb(tok['--red']), card], ['selected label on the amber', rgb('#161007'), rgb(tok['--amber'])],
+    ['an unselected button in a locked row (fg at .55)', mix(rgb(tok['--fg']), card, 0.55), card]];
+  for (const [what, fg, bg] of pairs) assert.ok(ratio(fg, bg) >= 4.5, what + ' is ' + ratio(fg, bg).toFixed(2) + ':1');
+  assert.ok(pairs.length >= 7);
+  assert.ok(!/\.frow\.fdim\{opacity/.test(css), 'dimming a whole row took the words to 3.3:1');
+  assert.ok(/#features \.fs:disabled\{opacity:1\}/.test(css) && /#features \.fs:disabled:not\(\.cur\)\{opacity:\.55\}/.test(css));
+  assert.ok(/:hover/.test(css) && /focus-visible\{outline:2px solid var\(--amber\)/.test(css), 'hover and keyboard focus states exist');
+});
 
 Promise.all(pending).then(() => {
   console.log(failed ? failed + ' failed' : 'all features tests passed');

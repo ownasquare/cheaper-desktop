@@ -9,7 +9,6 @@
 #features .fgrp:not([open])>summary::after{content:"▸"}
 #features .fcount{color:var(--mut);font-weight:400;font-size:11px;margin-left:6px}
 #features .frow{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)}
-#features .frow.fdim{opacity:.7}
 #features .ftxt{min-width:0;flex:1}
 #features .fname{font-size:13px}
 #features .fsum{color:var(--mut);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -22,4 +21,12 @@
 #features .fs:last-child{border-radius:0 7px 7px 0}
 #features .fs.cur{background:var(--amber);border-color:var(--amber);color:#161007}
 #features .fs:disabled{cursor:not-allowed}
+/* The page-wide button:disabled{opacity:.5} on top of a dimmed row took the selected label to 2:1 and every summary to 3.3:1. A locked or busy row keeps all
+   its words at full strength and the selected state at full strength; only the buttons it is NOT on fade. */
+#features .fs:disabled{opacity:1}
+#features .fs:disabled:not(.cur){opacity:.55}
+/* Interaction states: hover and keyboard focus. */
+#features .fs:not(.cur):not(:disabled):hover{background:#24242b}
+#features .finfo:hover{color:var(--fg);border-color:var(--mut)}
+#features :is(button,input,summary):focus-visible{outline:2px solid var(--amber);outline-offset:2px}
 #features .fmsg{color:var(--red)}

@@ -38,3 +38,13 @@ writing (`node scripts/test-features.js`); Electron itself was not launched.
 
 New: `src/features.js`, `renderer/features.js`, `renderer/features.css`, `scripts/test-features.js`. Edited: `main.js`, `preload.js`,
 `renderer/index.html`, `package.json` (the `test` chain and `test:features`). The build already ships `renderer/**` and `src/**`.
+
+## Contrast and states (2026-12-21 correction)
+
+Rendering the real `index.html` with a stubbed bridge and auditing every text node showed the panel failing in locked and not-wired rows: the row was dimmed with
+`opacity .7` and the page-wide `button:disabled{opacity:.5}` stacked on it, so the selected label was 2:1, the buttons 2.9:1 and the summaries, proof text and info
+button about 3.3:1. `renderer/features.css` no longer dims the row; a disabled or busy button keeps full strength when it is the selected one and fades to .55 when it
+is not (5.23:1 measured), and hover and a 2px amber keyboard focus ring were added. The desktop app has one theme (dark); no light palette exists, so none was added.
+After the fix all 53 text items in the panel measure at least 5.23:1 and the selected states at least 8.04:1. `scripts/test-features.js` pins the app palette pairs
+(computed from `:root` in `index.html`) and the rules; against the unfixed stylesheet it fails. Not verified: a running Electron window (the check used the
+renderer in a browser with a stubbed bridge). Seen and left alone: the "Last 30 days" select further down the page is a white native control on the dark page.
