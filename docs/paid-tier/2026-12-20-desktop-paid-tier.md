@@ -25,7 +25,7 @@ Own a Square backend it talks to does not exist yet (item 2 below) and a visible
 | `src/account.js` (new) | `saveSession` / `loadSession` / `clearSession` / `refreshSession` over `keytar` (service `cheaper-desktop`), plus `freshSession`, `fetchSubscription`, `buildCheckoutUrl`, device sign-in, and the pure `computeComparison` | The only code that talks to the Own a Square subscription API. Tokens stay in the main process; `publicView()` is the only session shape allowed to reach a renderer. |
 | `main.js` | `account` added to `DEEP_LINK_TABS`; account state; tray Account rows above the gateway rows (signed-in "Account…" goes through the existing `cheaper://account` deep link into the dashboard tab); IPC `account:*`; sign-in poll; upgrade poll (5 s, 2 min); 24 h re-validation; session restored at launch | Spec workstreams 1, 3, 5 |
 | `preload.js` | Exactly three new bridge functions: `account(action)`, `subscription(opts)`, `upgrade()`. The ten original functions are unchanged. | Spec 2.3 / 3.3 |
-| `renderer/index.html` | **No account code** (added in f344504, removed in 4af35c6: the file is retired, the window loads the gateway dashboard). It still carries the unrelated Workstream 7 analytics from another session and the generic family-pill metrics card. | The account surface is the gateway dashboard |
+| `renderer/index.html` | **No account code and no analytics** (account UI added in f344504, removed in 4af35c6; Workstream 7 analytics moved to the dashboard, see below). The file is retired: the window loads the gateway dashboard. It keeps only the generic family-pill metrics card. | The gateway dashboard is the only UI surface |
 | `package.json` / lock | `keytar ^7.9.0` (lock: 18 existing packages lose `dev`/`peer` flags because keytar's tree promotes them to production; `cheaper` link entry 0.3.0 -> 0.4.2 from the sibling's current version); `build.files` now includes `src/**`; `check:account`, `test:account`, `test:main-account`; `npm test` runs all five scripts | `build.files` is an allowlist: without `src/**` the packaged app crashes at launch on `require('./src/account')` |
 | `.github/workflows/release.yml` | One `npm test` step after `npm install`, before the build | The workflow ran **no** checks at all before; the spec's "runs alongside the other checks" had nothing to be alongside |
 | `scripts/check-deeplink.js` | Allowlist regex includes `account`; asserts the window loads the gateway dashboard URL and never calls `loadFile` | Spec 8.1 |
@@ -38,12 +38,16 @@ Own a Square backend it talks to does not exist yet (item 2 below) and a visible
    `win.loadFile(renderer/index.html)` was replaced by the gateway-health-gated
    `loadURL(/dashboard)` in `c4a45bb`. The account UI therefore lives in the gateway
    dashboard. Electron attaches the preload to whatever page a window loads, including this
-   remote-origin one: proved in real Electron (`window.cheaper` present, 14 functions), so
+   remote-origin one: proved in real Electron (`window.cheaper` present; 14 functions at the time, including Workstream 7's `analytics()`, 13 now), so
    no gateway route (`/api/account/status`) is needed or wanted -- it would hand a local HTTP
    server a path to the keychain session. The dashboard's router falls back to Dashboard for
    an unknown hash, so the Account tab joins its `TABS` only while the bridge reports the
-   paid tier enabled. `renderer/index.html` also holds another session's Workstream 7
-   analytics, which is an unreachable surface for the same reason (open question below).
+   paid tier enabled. Workstream 7 (savings analytics: waterfall, effort comparison, peek bars, tier
+   readiness) was likewise moved out of the retired renderer into the dashboard on 2026-12-20; its
+   desktop code (`src/analytics.js`, `renderer/analytics.*`, the `analytics:get` IPC, the `analytics()`
+   bridge function and their tests) was removed in this repo (it remains in git history at `3abc867`).
+   Its design record and assumed `/analytics/v1` contract now live in `cheaper-app`
+   `docs/dashboard/2026-12-20-savings-analytics.md`.
 2. **No Own a Square subscription API exists.** Searched: all 38 entries of the
    parent folder were listed; a repo-wide `grep -l` for MoneyPath / `/api/cheaper` /
    "saver plan" outside this repo hit only unrelated Clenze artifacts; `cheaper-web`'s
@@ -92,7 +96,7 @@ except for localhost, because the refresh token is a bearer credential).
 
 ## Validation (all run locally, Node 20.19.4)
 
-- Desktop: `check-deeplink` 36, `check-workflows` OK, `check-account` 40, `test-account` 31, `test-main-account` 17, plus the other session's `test-analytics` / `test-main-analytics`, all passing.
+- Desktop: `check-deeplink` 36, `check-workflows` OK, `check-account` 40, `test-account` 31, `test-main-account` 17, all passing (the Workstream 7 tests moved with their code).
 - **Real Electron, 14/14** (`scripts/verify-account-electron.js`, stubbed keychain + Own a Square, real `main.js`/preload/gateway/`dashboard.html` from the `cheaper-app` worktree): the window shows `http://localhost:PORT/dashboard`; `window.cheaper` exists on that remote page with exactly the 14 expected functions; `subscription()` over real IPC returns no token; `cheaper://account` (the real `open-url` path) activates the Account pane; badge reads Free; Upgrade visible; with $480/yr in `peek.json` the fee card shows $40.00/month and the honest pitch; a real click on Upgrade opens `https://ownasquare.com/cheaper/checkout?plan=saver&accountId=...` with no token; the native `keytar` module loads inside Electron. Screenshots were inspected. The first runs failed for three reasons that were mine, not the product's: a stale expectation of 13 bridge functions, an orphaned gateway from a previous run being adopted (now refused up front and stopped on exit), and a runner queue.
 - **Defect the real run found and fixed (455bee8):** a scan of zero calls rendered "$0.00" estimated savings directly beneath the dashboard's own "No dollar figure is claimed" banner. Zero calls is now "no figure".
 - Mutation (scratch copies, each mutant killed by the named check): 16 + 13 + 9 + 2 on the desktop side; 13 on the dashboard tests (baseline 14 passing).
@@ -108,7 +112,7 @@ except for localhost, because the refresh token is a bearer credential).
 
 ## Follow-ups
 
-- **Workstream 7 analytics live in the retired renderer** (another session, on this branch). Move them to the dashboard or accept an unreachable surface: the owner's call, and it affects that session's work.
+- Workstream 7 now lives in the dashboard (`cheaper-app`); the bridge is back to 13 functions.
 - Build the Own a Square endpoints, or replace the assumed contract with the real one; then flip `enabled()`'s default.
 - Fix the dashboard's stale-catalog warning contrast in light mode (`#provenance > b`), or refresh `model_prices.json`; it fails `a11y.spec.js` today.
 - `cheaper-app`: add the `families` field to `/metrics` if the vendor-family pills are wanted.

@@ -133,9 +133,8 @@ async function run() {
 
   const bridge = await ev(win, `({ has: typeof window.cheaper, keys: window.cheaper ? Object.keys(window.cheaper).sort() : [], origin: location.origin })`);
   check('window.cheaper exists on the remote gateway page', bridge.has === 'object', bridge);
-  // 10 original + account/subscription/upgrade (paid tier) + analytics (Workstream 7, a
-  // separate change on this branch). A new function belongs in this list on purpose.
-  const EXPECTED = ['account', 'analytics', 'installAll', 'onChanged', 'openExternal', 'peek', 'port', 'startGateway',
+  // 10 original + account/subscription/upgrade (paid tier). A new function belongs in this list on purpose.
+  const EXPECTED = ['account', 'installAll', 'onChanged', 'openExternal', 'peek', 'port', 'startGateway',
     'status', 'stopGateway', 'subscription', 'token', 'uninstallAll', 'upgrade'];
   check('the bridge exposes exactly the expected ' + EXPECTED.length + ' functions',
     JSON.stringify(bridge.keys) === JSON.stringify(EXPECTED), bridge.keys);
