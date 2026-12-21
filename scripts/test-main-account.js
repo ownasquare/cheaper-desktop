@@ -24,7 +24,7 @@ const R = path.resolve(__dirname, '..');
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'cheaper-main-test-'));
 process.env.HOME = TMP; process.env.USERPROFILE = TMP;
 
-const rec = { open: [], notes: [], dialogs: [], menu: null, handlers: {}, sent: [] };
+const rec = { open: [], notes: [], dialogs: [], menu: null, handlers: {}, sent: [], loaded: [], js: [] };
 const timers = [];
 const realSetInterval = global.setInterval, realClearInterval = global.clearInterval;
 global.setInterval = (fn, ms) => { const h = { fn, ms, cleared: false }; timers.push(h); return h; };
@@ -33,8 +33,8 @@ const liveTimers = (ms) => timers.filter((t) => !t.cleared && t.ms === ms);
 
 let readyCb = null;
 const win = () => ({
-  webContents: { setWindowOpenHandler() {}, on() {}, loadURL: async () => {}, send: (ch) => rec.sent.push(ch), executeJavaScript: async () => {} },
-  loadURL: async () => {}, show() {}, focus() {}, isDestroyed: () => false, on() {},
+  webContents: { setWindowOpenHandler() {}, on() {}, loadURL: async (u) => { rec.loaded.push(u); }, send: (ch) => rec.sent.push(ch), executeJavaScript: async (c) => { rec.js.push(c); } },
+  loadURL: async (u) => { rec.loaded.push(u); }, show() {}, focus() {}, isDestroyed: () => false, on() {},
 });
 const electron = {
   app: {
@@ -51,7 +51,21 @@ const electron = {
   Notification: class { static isSupported() { return true; } constructor(o) { this.o = o; } show() { rec.notes.push(this.o); } },
 };
 const fakeChild = () => Object.assign(new EventEmitter(), { pid: 99999, kill() {}, stdout: new EventEmitter(), stderr: new EventEmitter() });
+// A gateway that answers /healthz with the identity shape isOurGateway() demands, so
+// loadDashboard() really reaches its loadURL(dashboard) branch and dashboardReady flips.
+const fakeHttp = {
+  get: (_o, cb) => {
+    const req = new EventEmitter(); req.destroy = () => {};
+    setImmediate(() => {
+      const res = new EventEmitter(); res.statusCode = 200; cb(res);
+      res.emit('data', JSON.stringify({ ok: true, mode: 'test', auth_required: true, token_private: true, code_sha: 'abc123' }));
+      res.emit('end');
+    });
+    return req;
+  },
+};
 const stubs = {
+  http: fakeHttp,
   electron,
   'electron-updater': { autoUpdater: { on() {}, checkForUpdates: async () => {} } },
   child_process: { spawn: fakeChild, spawnSync: () => ({ status: 0 }) },
@@ -156,7 +170,7 @@ const settle = async () => { for (let i = 0; i < 6; i++) await flush(); };
     assert.ok(liveTimers(5000).length >= 1);
   });
 
-  await test('poll sees the new plan -> tier flips, celebration window, notification, tray swaps Upgrade for Manage plan…', async () => {
+  await test('poll sees the new plan -> tier flips, celebration window, notification, tray swaps Upgrade for Account…', async () => {
     state.subTier = 'saver';
     const poll = liveTimers(5000).slice(-1)[0];
     await poll.fn(); await settle();
@@ -164,7 +178,7 @@ const settle = async () => { for (let i = 0; i < 6; i++) await flush(); };
     assert.strictEqual(a.tier, 'saver');
     assert.ok(a.celebrateUntil > Date.now(), 'celebration window set');
     assert.strictEqual(rec.notes.length, 1); assert.ok(/Saver/.test(rec.notes[0].title));
-    assert.ok(labels().includes('Plan: Saver') && labels().includes('Manage plan…') && !labels().includes('Upgrade to Saver'));
+    assert.ok(labels().includes('Plan: Saver') && labels().includes('Account…') && !labels().includes('Upgrade to Saver'));
     assert.strictEqual(poll.cleared, true, 'upgrade poll stopped');
     assert.strictEqual(JSON.parse(kt.m.get('cheaper-desktop/session')).tier, 'saver', 'new tier persisted');
     assert.ok(rec.sent.includes('cheaper:changed'), 'renderer was told to re-render');
@@ -200,18 +214,29 @@ const settle = async () => { for (let i = 0; i < 6; i++) await flush(); };
     assert.ok(labels().includes('Sign in…'));
   });
 
-  await test('signed-in paid user gets Manage plan…, which opens the web page, not cheaper://account', async () => {
+  await test('the window loads the GATEWAY dashboard URL, and never a local file', async () => {
+    const urls = rec.loaded.filter((u) => !/^data:/.test(u));
+    assert.ok(urls.length >= 1, 'the dashboard was loaded: ' + JSON.stringify(rec.loaded));
+    assert.ok(urls.every((u) => /^http:\/\/localhost:8787\/dashboard/.test(u)), JSON.stringify(urls));
+    assert.ok(!rec.loaded.some((u) => /^file:/.test(u)));
+  });
+
+  await test('signed-in paid user: tray Account… routes to the dashboard #account tab; Manage plan (IPC) opens the web page', async () => {
     state.subTier = 'saver'; state.devicePolls = 0; rec.open.length = 0;
     await H('account:signin'); const sp = liveTimers(5000).slice(-1)[0]; await sp.fn(); await settle(); await sp.fn(); await settle();
     await H('account:refresh'); await settle();
     assert.strictEqual((await H('account:load')).tier, 'saver');
-    assert.ok(labels().includes('Manage plan…') && !labels().includes('Account…'));
+    assert.ok(labels().includes('Account…') && !labels().includes('Manage plan…'));
     rec.open.length = 0;
     assert.deepStrictEqual(await H('account:manage'), { ok: true });
     assert.deepStrictEqual(rec.open, ['https://ownasquare.com/cheaper/account']);
-    rec.open.length = 0;
-    rec.menu.find((i) => i.label === 'Manage plan…').click(); // the tray row itself, not just the IPC
     assert.deepStrictEqual(rec.open, ['https://ownasquare.com/cheaper/account']);
+    // The tray row: through the SAME deep-link path as a cheaper://account click, into the
+    // gateway dashboard's hash router -- no external browser, no local file.
+    rec.open.length = 0; rec.js.length = 0;
+    rec.menu.find((i) => i.label === 'Account…').click(); await settle();
+    assert.deepStrictEqual(rec.js, ["location.hash = '#account'"]);
+    assert.deepStrictEqual(rec.open, []);
   });
 
   await test('DEFAULT OFF: with no flag set there are no Account rows, no sign-in, no upgrade, no network', async () => {
@@ -220,7 +245,7 @@ const settle = async () => { for (let i = 0; i < 6; i++) await flush(); };
     try {
       const before = state.calls.length;
       await H('account:clear'); await settle(); // forces a tray rebuild
-      assert.ok(!labels().some((l) => /Sign in|Upgrade|Manage plan|Plan:/.test(l)), JSON.stringify(labels()));
+      assert.ok(!labels().some((l) => /Sign in|Upgrade|Account…|Plan:/.test(l)), JSON.stringify(labels()));
       assert.ok(labels().includes('Open Cheaper…'), 'the rest of the tray is untouched');
       assert.deepStrictEqual(await H('account:signin'), { ok: false, reason: 'disabled' });
       assert.deepStrictEqual(await H('account:upgrade'), { ok: false, reason: 'disabled' });
@@ -247,7 +272,7 @@ const settle = async () => { for (let i = 0; i < 6; i++) await flush(); };
   global.setInterval = realSetInterval; global.clearInterval = realClearInterval;
   fs.rmSync(TMP, { recursive: true, force: true });
   const failed = results.filter((x) => !x).length;
-  if (results.length < 16) { console.error(`\n  only ${results.length} tests ran; expected at least 16`); process.exit(1); }
+  if (results.length < 17) { console.error(`\n  only ${results.length} tests ran; expected at least 17`); process.exit(1); }
   console.log(failed ? `\n  ${failed} of ${results.length} FAILED` : `\n  all ${results.length} main.js account tests passed`);
   process.exit(failed ? 1 : 0);
 })();

@@ -36,9 +36,12 @@ const checks = [
   ['cold-start process.argv scan', /process\.argv[\s\S]{0,300}cheaper:\/\//.test(main)],
   ['the routed tab is ALLOWLISTED before it reaches executeJavaScript',
     /\[\s*['"]dashboard['"]\s*,\s*['"]reports['"]\s*,\s*['"]logs['"]\s*,\s*['"]monitor['"]\s*,\s*['"]account['"]\s*\]/.test(main)],
-  ['the `account` tab is allowlisted (cheaper://account) AND the renderer has an #account anchor',
-    /DEEP_LINK_TABS = \[[^\]]*['"]account['"]/.test(main)
-      && /id="account"/.test(read('renderer/index.html'))],
+  ['the `account` tab is allowlisted (cheaper://account)',
+    /DEEP_LINK_TABS = \[[^\]]*['"]account['"]/.test(main)],
+  // The window shows the GATEWAY-served dashboard; renderer/index.html was retired in
+  // c4a45bb. A tab routed to a local file would be a surface no user can reach.
+  ['the window loads the gateway dashboard URL, never a local file',
+    !/loadFile\(/.test(main) && /loadURLWithToken\(win\.webContents, dashUrl\(tab\)\)/.test(main)],
   ['a pendingDeepLink queue covers the cold-start race',
     /pendingDeepLink/.test(main)],
   ['the dashboard URL carries the gateway token from ~/.cheaper/dash.token',

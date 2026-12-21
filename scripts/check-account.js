@@ -12,7 +12,8 @@
 //     three new ones -- no more (every bridge function is reachable by whatever page the
 //     window loads) and none missing
 //   - no token ever reaches the renderer, and no payment SDK / card field exists in-app
-//   - the renderer's selectors the upgrade flow depends on
+//   - NO second account UI: the account surface is the gateway dashboard's Account tab
+//     (cheaper-app); this repo contributes only the bridge, and renderer/index.html stays retired
 //   - CI actually runs the checks
 // scripts/test-account.js covers behaviour; this file only proves the wiring is present.
 
@@ -92,6 +93,10 @@ const checks = [
   ['no IPC handler returns the raw session object', !/return\s+acctSession\s*;/.test(main)],
   ['preload.js never mentions a token field', !/refreshToken|accessToken/.test(preloadSrc)],
   ['renderer never mentions a token field', !/refreshToken|accessToken/.test(html)],
+  ['renderer/index.html carries no account code (the dashboard in cheaper-app is the single surface)',
+    !/window\.cheaper\.(account|subscription|upgrade)|tier-badge|fee-card|upgrade-btn/.test(html)],
+  ['the window loads the gateway dashboard URL, never a local file',
+    !/loadFile\(/.test(main) && /loadURLWithToken\(win\.webContents, dashUrl\(tab\)\)/.test(main)],
 
   // no card data / processor in the Electron process
   ['no payment-processor SDK is required anywhere in the app',
@@ -107,15 +112,6 @@ const checks = [
   ['DEEP_LINK_TABS is parseable and non-empty', tabs.length > 0],
   ['`account` is in DEEP_LINK_TABS (else cheaper://account silently drops)', tabs.includes('account')],
   ['the original four tabs are still allowlisted', ['dashboard', 'reports', 'logs', 'monitor'].every((t) => tabs.includes(t))],
-  ['the renderer has an #account anchor for cheaper://account to land on', /id="account"/.test(html)],
-
-  // renderer selectors the flows depend on
-  ['renderer: tier badge', /id="tier-badge"/.test(html)],
-  ['renderer: upgrade button', /id="upgrade-btn"/.test(html)],
-  ['renderer: upgrade pitch line', /id="pitch"/.test(html)],
-  ['renderer: savings-vs-fee card', /id="fee-card"/.test(html)],
-  ['renderer: falls back to the three-tier card for an old gateway', /KNOWN_TIERS/.test(html) && /H \/ S \/ O/.test(html)],
-  ['renderer: guards an older preload without subscription()', /window\.cheaper\.subscription\)\s*\{\s*return/.test(html)],
 
   // dormant until a backend exists
   ['account.enabled() exists and is OFF with an empty environment', (() => {
@@ -125,7 +121,8 @@ const checks = [
   })()],
   ['the tray only builds Account rows when enabled', /account\.enabled\(\) \? \[\.\.\.accountMenuItems\(\)/.test(main)],
   ['initAccount() returns before touching the keychain when disabled', /async function initAccount\(\) \{\s*if \(!account\.enabled\(\)\) return;/.test(main)],
-  ['the tray never routes users to cheaper://account (the dashboard has no such route)', !/handleDeepLink\('cheaper:\/\/account'\)/.test(main)],
+  ['the tray\'s Account… row opens the dashboard\'s Account tab through the existing deep-link path',
+    /label: 'Account…', click: \(\) => handleDeepLink\('cheaper:\/\/account'\)/.test(main)],
 
   // main.js wiring
   ['main.js handles every account IPC channel', ['account:load', 'account:refresh', 'account:clear', 'account:signin', 'account:subscription', 'account:upgrade', 'account:manage']

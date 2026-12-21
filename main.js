@@ -643,9 +643,10 @@ function accountMenuItems() {
     { label: tier === 'free' ? 'Plan: Free' : `Plan: ${cap(tier)}`, enabled: false },
   ];
   if (tier === 'free') items.push({ label: 'Upgrade to Saver', click: () => beginUpgrade() });
-  // The gateway dashboard has no #account route (an unknown hash lands on its
-  // Dashboard tab), so "manage" goes to the web page rather than to cheaper://account.
-  else items.push({ label: 'Manage plan…', click: () => beginManage() });
+  // The account surface is the Account tab of the gateway dashboard this window already
+  // loads (cheaper-app dashboard.html). Plan changes themselves happen on the Own a Square
+  // web page, reached from that tab's "Manage plan" button via account('manage').
+  items.push({ label: 'Account…', click: () => handleDeepLink('cheaper://account') });
   items.push({ label: 'Sign out', click: () => signOut() });
   return items;
 }
