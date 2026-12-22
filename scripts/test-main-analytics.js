@@ -45,9 +45,11 @@ server.listen(0, '127.0.0.1', async () => {
   let readyCb = null;
   const fakeChild = () => Object.assign(new EventEmitter(), { pid: 99999, kill() {}, stdout: new EventEmitter(), stderr: new EventEmitter() });
   const electron = {
-    app: { requestSingleInstanceLock: () => true, on() {}, quit() {}, isPackaged: false, dock: null,
+    app: { requestSingleInstanceLock: () => true, on() {}, quit() {}, isPackaged: false, dock: null, getVersion: () => '0.0.0-test', getPath: () => TMP,
       setAsDefaultProtocolClient() {}, whenReady: () => ({ then: (cb) => { readyCb = cb; } }) },
-    Tray: class { setToolTip() {} on() {} setContextMenu() {} },
+    Tray: class { setToolTip() {} on() {} setContextMenu() {} setTitle() {} },
+    safeStorage: { isEncryptionAvailable: () => false },
+    session: { defaultSession: {} },
     Menu: { buildFromTemplate: (t) => t },
     BrowserWindow: class { constructor() { Object.assign(this, {
       webContents: { setWindowOpenHandler() {}, on() {}, loadURL: async () => {}, send() {}, executeJavaScript: async () => {} },
@@ -63,8 +65,21 @@ server.listen(0, '127.0.0.1', async () => {
     'electron-updater': { autoUpdater: { on() {}, checkForUpdates: async () => {} } },
     child_process: { spawn: fakeChild, spawnSync: () => ({ status: 0 }) },
   };
+  // The optional account layer (src/account) is stubbed here ONLY so the paid-tier seam can be driven with any view. When the folder
+  // does not exist (the removal test runs this file in a copy without it) nothing is stubbed and main.js's guarded require fails
+  // naturally, leaving `accountView` undefined: the original "no account layer" case.
+  const HAS_ACCOUNT = fs.existsSync(path.join(R, 'src', 'account'));
+  let seam = () => { throw new Error('no view yet'); };
+  const fakeAccount = { create: () => ({
+    accountView: () => seam(), trustedPages: () => [], trayItems: () => [], navigate: () => false, input() {}, loadFailed() {}, beginWelcome: () => false,
+    welcomeActive: () => false, welcomeUrl: () => '', windowClosed() {}, interrupt() {}, start() {}, shutdown() {}, isFlowPage: () => false,
+    bridgeWelcome: async () => false, bridge: { act: async () => ({}), sub: async () => ({}), upgrade: async () => ({}) },
+  }) };
   const origLoad = Module._load;
-  Module._load = function (request, ...rest) { return stubs[request] || origLoad.call(this, request, ...rest); };
+  Module._load = function (request, ...rest) {
+    if (HAS_ACCOUNT && request === './src/account') return fakeAccount;
+    return stubs[request] || origLoad.call(this, request, ...rest);
+  };
   // main.js arms intervals (peek refresh, poll loops); none may keep this process alive.
   const realSetInterval = global.setInterval;
   global.setInterval = (fn, ms) => { const t = realSetInterval(() => {}, 2 ** 30); t.unref && t.unref(); return t; };
@@ -112,14 +127,55 @@ server.listen(0, '127.0.0.1', async () => {
     assert.ok(!out.includes('TESTTOKEN'));
   });
 
-  await test('no account layer in this build: readiness stays LOCKED on every call (the seam fails closed)', async () => {
-    // main.js has no accountView() here, so isPaidTier() must be false -- never "unlocked by default".
+  const locked = async (why) => {
     for (let i = 0; i < 2; i++) {
       const s = await H('analytics:get');
-      assert.strictEqual(s.readiness.state, 'locked');
-      assert.ok(!JSON.stringify(s).includes('Sonnet → Haiku'), 'scores must not reach a free/unknown plan');
+      assert.strictEqual(s.readiness.state, 'locked', why);
+      assert.ok(!JSON.stringify(s).includes('Sonnet → Haiku'), why + ': scores must not reach a free/unknown plan');
     }
+  };
+  await test('no account layer, or one whose view throws: readiness stays LOCKED on every call (the seam fails closed)', async () => {
+    // Folder absent: accountView is undefined. Folder present: the stub's view throws. Either way isPaidTier() is false.
+    await locked(HAS_ACCOUNT ? 'a throwing accountView' : 'no accountView');
   });
+  if (HAS_ACCOUNT) {
+    // errata A2: isPaidTier() is a POSITIVE match that defaults to false: only `paid === true` unlocks anything.
+    const views = { '{}': {}, '{enabled:false}': { enabled: false }, '{signedIn:false}': { signedIn: false }, 'tier undefined': { tier: undefined }, "tier 'x'": { tier: 'x' },
+      "tier 'free'": { tier: 'free' }, "tier 'paid'": { tier: 'paid' }, "paid 'true'": { paid: 'true' }, 'paid 1': { paid: 1 }, 'paid false': { paid: false }, 'null': null, 'a string': 'paid' };
+    await test('isPaidTier is false for every view that is not exactly {paid:true}: ' + Object.keys(views).length + ' shapes, and the seam CAN open (positive control)', async () => {
+      for (const [name, v] of Object.entries(views)) { seam = () => v; await locked(name); }
+      seam = () => { throw new Error('boom'); }; await locked('a view that throws');
+      seam = () => ({ paid: true });
+      const open = await H('analytics:get');
+      assert.notStrictEqual(open.readiness.state, 'locked', 'positive control: {paid:true} unlocks, so the locked results above mean something');
+      seam = () => { throw new Error('reset'); };
+    });
+    await test('the account layer\'s own views (disabled, signed out, skipped, signed in) never say paid, so the seam stays locked for each', async () => {
+      const real = require(path.join(R, 'src', 'account'));
+      const { createState } = require(path.join(R, 'src', 'account', 'state'));
+      const { createVault } = require(path.join(R, 'src', 'account', 'vault'));
+      const store = { isEncryptionAvailable: () => true, encryptString: (s) => Buffer.from(s, 'utf8').reverse(), decryptString: (b) => Buffer.from(b).reverse().toString('utf8') };
+      const mk = (name, env) => { const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cheaper-seam-' + name + '-')); return { home, a: real.create({ env, home, electron: { safeStorage: store } }) }; };
+      const dir = (home) => path.join(home, '.cheaper', 'account');
+      const cases = {
+        disabled: mk('d', {}),
+        'signed out': mk('o', { CHEAPER_ACCOUNT_BASE: 'http://127.0.0.1:9' }),
+        skipped: mk('s', { CHEAPER_ACCOUNT_BASE: 'http://127.0.0.1:9' }),
+        'signed in (free)': mk('i', { CHEAPER_ACCOUNT_BASE: 'http://127.0.0.1:9' }),
+      };
+      createState({ fs, dir: dir(cases.skipped.home) }).decideWelcome(); createState({ fs, dir: dir(cases.skipped.home) }).markOutcome('skipped');
+      createVault({ safeStorage: store, fs, dir: dir(cases['signed in (free)'].home) }).save({ v: 1, token: 'chd_' + 'a'.repeat(43), accountId: 'acc_x1', email: 'a@example.com', emailVerified: true, deviceId: 'dev_12345678' });
+      const real2 = real.create({ env: { CHEAPER_ACCOUNT_BASE: 'http://127.0.0.1:9' }, home: cases['signed in (free)'].home, electron: { safeStorage: store } });
+      cases['signed in (free)'].a = real2;
+      assert.strictEqual(real2.accountView().signedIn, true, 'the signed-in case really is signed in');
+      for (const [name, c] of Object.entries(cases)) {
+        const v = c.a.accountView();
+        assert.ok(!('paid' in v) && !('tier' in v) && !('plan' in v), name + ' view carries no billing field: ' + JSON.stringify(v));
+        seam = () => v; await locked(name);
+      }
+      seam = () => { throw new Error('reset'); };
+    });
+  }
 
   await test('an old gateway (404) is reported as such, and last good charts are kept stale', async () => {
     respond = () => ({ status: 404, body: { detail: 'Not Found' } });

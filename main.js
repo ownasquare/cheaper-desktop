@@ -32,6 +32,31 @@ let gateway = null;
 let adoptedPid = null;
 let adoptedWatchdog = null;
 
+// --- optional account layer (src/account) -------------------------------------------------------
+// Dormant unless a valid account base is configured (the packaged base is empty), and REMOVABLE: delete src/account/, the block
+// between the ACCOUNT markers and the marked lines in preload.js, and the app behaves exactly as it did before. Every other
+// reference to `account` in this file is null-safe. `accountView` is the seam isPaidTier() reads; it never carries `paid`.
+let accountView;
+let account = null;
+// ACCOUNT-BEGIN guarded require
+try {
+  account = require('./src/account').create({
+    electron: { shell, dialog, safeStorage: require('electron').safeStorage },
+    isPackaged: app.isPackaged, platform: process.platform,
+    ui: {
+      // every way out of the welcome ends in the same two calls the app has always made
+      finish: () => { if (win && !win.isDestroyed()) { win.loadURL(SPLASH_HTML); loadDashboard(); } },
+      showPage: (u) => {
+        if (!win || win.isDestroyed()) return;
+        Promise.resolve(win.loadURL(u)).catch((e) => { if (!(e && (e.code === 'ERR_ABORTED' || e.errno === -3)) && account) account.interrupt(); });
+      },
+      changed: () => notifyChanged(),
+    },
+  });
+  accountView = () => account.accountView();
+} catch { account = null; accountView = undefined; }
+// ACCOUNT-END
+
 // A second `cheaper://` click (or a second app launch) must not spawn a second
 // gateway trying to bind the same port. Ask for the single-instance lock before
 // anything else; if we don't get it, another instance already owns it — quit and
@@ -44,8 +69,8 @@ if (!gotLock) {
   // immediately loses the lock race above and forwards its argv here instead.
   app.on('second-instance', (_e, argv) => {
     const link = argv.find((a) => a && a.startsWith('cheaper://'));
-    if (link) handleDeepLink(link);
-    showWindow();
+    if (link) { launchReason = 'deeplink'; handleDeepLink(link); }
+    showWindow('user');
   });
 }
 
@@ -55,12 +80,15 @@ if (!gotLock) {
 // click after install is silently dropped.
 app.on('open-url', (e, url) => {
   e.preventDefault();
+  launchReason = 'deeplink'; // a macOS open-url can arrive before whenReady: such a launch must not show the welcome
   handleDeepLink(url);
 });
 
 // Cold start (any platform): the OS may launch us with the link as an argv entry
 // instead of (or in addition to) the events above.
 const coldStartLink = process.argv.find((a) => a && a.startsWith('cheaper://'));
+// Why the window is first shown. Only a plain launch ('normal') may show the first-run welcome; the default reason is 'silent'.
+let launchReason = coldStartLink ? 'deeplink' : 'normal';
 
 // A deep link that arrives before the dashboard has finished loading (window not
 // yet created, or still on the gateway health-gate) is queued here and replayed
@@ -80,7 +108,7 @@ function handleDeepLink(url) {
   let tab;
   try { tab = new URL(url).hostname; } catch { return; }
   if (!DEEP_LINK_TABS.includes(tab)) return;
-  showWindow();
+  showWindow('deeplink');
   if (!dashboardReady) {
     // Window/gateway not ready yet (cold start) — queue it, loadDashboard()
     // will replay it the moment the dashboard finishes loading.
@@ -407,9 +435,16 @@ function isAllowedNavigation(url) {
   return trustedDataPages.has(url);
 }
 const trustedDataPages = new Set([SPLASH_HTML]);
+if (account) for (const p of account.trustedPages()) trustedDataPages.add(p); // the account layer's own generated pages, by exact string
 
-function showWindow() {
-  if (win && !win.isDestroyed()) { win.show(); win.focus(); return; }
+// `reason` says why the window is shown: only a plain launch ('normal', passed by whenReady alone) may show the first-run welcome;
+// 'user', 'deeplink' and the default 'silent' never do. A welcome still on screen is resolved (skipped) by any later request to show
+// the window, so nothing a person does can leave them on it.
+function showWindow(reason = 'silent') {
+  if (win && !win.isDestroyed()) {
+    if (account) account.interrupt();
+    win.show(); win.focus(); return;
+  }
   win = new BrowserWindow({
     width: 940, height: 760, resizable: true, title: 'Cheaper',
     webPreferences: { contextIsolation: true, preload: path.join(__dirname, 'preload.js') },
@@ -433,16 +468,32 @@ function showWindow() {
   // our own two generated data: pages are allowed through.
   win.webContents.on('will-navigate', (e, url) => {
     if (url.startsWith('cheaper-retry://')) { e.preventDefault(); loadDashboard(); return; }
+    if (account && account.navigate(e, url, win.webContents)) return; // cheaper-welcome:// (src/account)
     if (!isAllowedNavigation(url)) e.preventDefault();
   });
   win.webContents.on('will-redirect', (e, url) => {
     if (!isAllowedNavigation(url)) e.preventDefault();
   });
-  // Splash first so the window is never blank while the gateway (and, on first
-  // run, its pip install) comes up.
-  win.loadURL(SPLASH_HTML);
-  loadDashboard();
-  win.on('closed', () => { win = null; dashboardReady = false; });
+  if (account) {
+    // Enter and Escape on the welcome are handled here, with no page cooperation; a failed load of it falls through to the dashboard.
+    win.webContents.on('before-input-event', (e, input) => account.input(e, input, win.webContents));
+    win.webContents.on('did-fail-load', (_e, code, _d, _u, isMainFrame) => account.loadFailed(code, isMainFrame));
+  }
+  // First run only: the welcome. Anything that goes wrong falls through to the same two calls below.
+  let welcomeUp = false;
+  try {
+    if (account && account.beginWelcome(reason)) {
+      welcomeUp = true;
+      Promise.resolve(win.loadURL(account.welcomeUrl())).catch((e) => { if (!(e && (e.code === 'ERR_ABORTED' || e.errno === -3))) account.interrupt(); });
+    }
+  } catch { welcomeUp = false; if (account && account.welcomeActive()) { account.interrupt(); welcomeUp = true; } }
+  if (!welcomeUp) {
+    // Splash first so the window is never blank while the gateway (and, on first
+    // run, its pip install) comes up.
+    win.loadURL(SPLASH_HTML);
+    loadDashboard();
+  }
+  win.on('closed', () => { if (account) account.windowClosed(); win = null; dashboardReady = false; });
 }
 
 // --- auto-update -------------------------------------------------------------
@@ -490,10 +541,11 @@ function refreshMenu() {
   if (!tray) return;
   const up = isGatewayUp();
   const updateItem = updateMenuItem();
+  const accountItems = account ? account.trayItems() : []; // [] unless the account layer is active
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: up ? 'Gateway: running' : 'Gateway: stopped', enabled: false },
     { type: 'separator' },
-    { label: 'Open Cheaper…', click: showWindow },
+    { label: 'Open Cheaper…', click: () => showWindow('user') },
     { label: 'Install everything', click: () => doInstall() },
     { label: 'Uninstall everything…', click: () => doUninstall() },
     { type: 'separator' },
@@ -508,6 +560,7 @@ function refreshMenu() {
     { label: 'View logs…', click: () => handleDeepLink('cheaper://logs') },
     { label: 'View reports…', click: () => handleDeepLink('cheaper://reports') },
     { label: 'Save savings report as PDF…', enabled: up, click: () => savePdfReport() },
+    ...(accountItems.length ? [{ type: 'separator' }, ...accountItems] : []),
     { type: 'separator' },
     ...(updateItem ? [updateItem, { type: 'separator' }] : []),
     { label: 'Quit Cheaper', click: () => app.quit() },
@@ -635,11 +688,11 @@ ipcMain.handle('open:external', (_e, url) => {
 // first call waits for one (2.5s-limited) fetch and every later call is answered from
 // the cached copy while a refresh runs in the background, so a slow or dead gateway can
 // never stall the dashboard. The token travels as a header, never in the URL.
-function gatewayGetJson(routePath, token) {
+function gatewayGetJson(routePath, token, timeoutMs = 2500) {
   return new Promise((resolve) => {
     const fail = () => resolve({ status: 0, body: null });
     const req = http.get({
-      host: 'localhost', port: PORT, path: routePath, timeout: 2500,
+      host: 'localhost', port: PORT, path: routePath, timeout: timeoutMs,
       headers: token ? { 'x-cheaper-token': token } : {},
     }, (res) => {
       let body = '', size = 0;
@@ -659,10 +712,11 @@ function gatewayGetJson(routePath, token) {
     req.on('timeout', () => { req.destroy(); fail(); });
   });
 }
-// Paid-only cards (tier readiness) ask this. The account/subscription layer owns the real
-// answer; until it is present this is false, so nothing paid is ever unlocked by accident.
+// Paid-only cards (tier readiness) ask this. A POSITIVE match that defaults to false: only an account view that says `paid === true`
+// unlocks anything. The account layer in src/account never produces `paid` (billing belongs to cheaper-web, board rule 3), and an
+// absent, partial, throwing or unexpected view is false, so nothing paid is ever unlocked by accident.
 function isPaidTier() {
-  try { return typeof accountView === 'function' && accountView().tier !== 'free'; } catch { return false; }
+  try { return typeof accountView === 'function' && accountView().paid === true; } catch { return false; }
 }
 const analyticsClient = analytics.createClient({ get: gatewayGetJson, token: dashToken, paid: isPaidTier });
 ipcMain.handle('analytics:get', async () => {
@@ -707,6 +761,21 @@ ipcMain.handle('features:set', async (_e, id, state) => {
   catch (e) { return { ok: false, message: 'The change did not apply.', view: null }; }
 });
 
+// --- optional account IPC -----------------------------------------------------------------------
+// The preload attaches the whole bridge to every page this window loads, so every account handler checks WHO is calling:
+// the main window's own webContents, the main frame, and (for the dashboard calls) a page under http://localhost:<PORT>/ or
+// (for the welcome call) the exact current welcome page. Anything else gets the inert answer and has no effect.
+if (account) {
+  const mainFrameOf = (e) => !!(win && !win.isDestroyed() && e && e.sender === win.webContents && e.senderFrame && !e.senderFrame.parent);
+  const fromDashboard = (e) => { try { return mainFrameOf(e) && typeof e.senderFrame.url === 'string' && e.senderFrame.url.startsWith(TRUSTED_LOCAL_ORIGIN); } catch { return false; } };
+  ipcMain.handle('account:act', (e, action) => (fromDashboard(e) ? account.bridge.act(String(action)) : { enabled: false }));
+  ipcMain.handle('account:sub', (e, opts) => (fromDashboard(e) ? account.bridge.sub(opts) : { account: { enabled: false }, comparison: null }));
+  ipcMain.handle('account:upgrade', (e) => (fromDashboard(e) ? account.bridge.upgrade() : { ok: false, reason: 'not_available' }));
+  ipcMain.handle('account:welcome', (e, choice) => {
+    try { return mainFrameOf(e) && typeof choice === 'string' && account.isFlowPage(win.webContents.getURL()) ? account.bridgeWelcome(choice) : false; } catch { return false; }
+  });
+}
+
 // --- lifecycle -------------------------------------------------------------
 
 // Refresh ~/.cheaper/peek.json so the gateway-served /dashboard (which fetches
@@ -743,11 +812,12 @@ app.whenReady().then(() => {
   const icon = nativeImage.createFromPath(iconPath);
   tray = new Tray(icon.isEmpty() ? nativeImage.createEmpty() : icon);
   tray.setToolTip('Cheaper — adaptive model routing');
-  tray.on('click', showWindow);
+  tray.on('click', () => showWindow('user'));
   refreshMenu();
   startGateway();
-  showWindow();
+  showWindow(launchReason);
   if (coldStartLink) handleDeepLink(coldStartLink);
+  if (account) account.start(); // signed in only: one GET /api/v1/me; a signed-out or skipped install makes no account request
   refreshPeek();
   setInterval(refreshPeek, 180000);
   initAutoUpdater();
@@ -757,4 +827,4 @@ app.whenReady().then(() => {
 app.on('window-all-closed', (e) => e.preventDefault()); // stay in the menu bar/tray
 // Stop the gateway on EVERY quit path (Cmd+Q / app menu / OS shutdown), not just the
 // tray item, so uvicorn isn't orphaned holding the port.
-app.on('before-quit', () => stopGateway());
+app.on('before-quit', () => { if (account) account.shutdown(); stopGateway(); });

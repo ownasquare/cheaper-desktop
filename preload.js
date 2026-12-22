@@ -20,6 +20,13 @@ contextBridge.exposeInMainWorld('cheaper', {
   // Feature toggles: the gateway's feature list (validated in main) and a state change for one feature.
   features: () => ipcRenderer.invoke('features:get'),
   setFeature: (id, state) => ipcRenderer.invoke('features:set', id, state),
+  // ACCOUNT-BEGIN bridge (src/account; delete these lines with the folder and nothing else changes). The dashboard reads account /
+  // subscription / upgrade; the welcome page calls accountWelcome, which main honours only for the exact welcome page.
+  account: (action) => ipcRenderer.invoke('account:act', action),
+  subscription: (opts) => ipcRenderer.invoke('account:sub', opts || {}),
+  upgrade: () => ipcRenderer.invoke('account:upgrade'),
+  accountWelcome: (choice) => ipcRenderer.invoke('account:welcome', choice),
+  // ACCOUNT-END
   // main -> renderer: state changed (install/uninstall/gateway toggled)
   onChanged: (cb) => ipcRenderer.on('cheaper:changed', () => cb()),
 });
