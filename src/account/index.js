@@ -12,6 +12,7 @@
 //   Billing: no plan, tier, entitlement or price exists here (board rule 3); the bridge view never carries one.
 
 const os = require('os');
+const path = require('path');
 const nodeFs = require('fs');
 const config = require('./config');
 const K = require('./contract');
@@ -19,6 +20,7 @@ const { createState } = require('./state');
 const { createVault } = require('./vault');
 const { createClient } = require('./client');
 const { createFlow } = require('./flow');
+const { createSync } = require('./sync');
 const { buildPages, CHOICES } = require('./welcome');
 
 const DEFAULT_TIMEOUTS = Object.freeze({ request: 8000, listen: 600000, watchdog: 20 * 60 * 1000, openGap: 5000, revoke: 3000, probeDelay: 350, probeWait: 300 });
@@ -56,7 +58,8 @@ function create(deps = {}) {
   };
 
   // ---- the welcome (first-run) controller
-  let welcome = null; // {timer, probe}
+  let welcome = null; // {timer}
+  let lastIntent = 'login';
   const welcomePageUrls = () => pages.all;
 
   function resolveWelcome(outcome) {
@@ -85,7 +88,10 @@ function create(deps = {}) {
     const s = { v: 1, token: r.token, accountId: r.account.id, email: r.account.email, emailVerified: r.account.emailVerified, deviceId: r.deviceId };
     vault.save(s); cache = s;
     st.mutate((x) => {
-      if (x.sync.accountId && x.sync.accountId !== r.account.id) x.sync = { enabled: false, accountId: null, consentedAt: null, consentVersion: null, sinceDay: null };
+      if (x.sync.accountId && x.sync.accountId !== r.account.id) { // a different account: nothing from the old one may upload to the new one
+        x.sync = { enabled: false, accountId: null, consentedAt: null, consentVersion: null, sinceDay: null };
+        try { fs.unlinkSync(path.join(dir, 'sync-state.json')); } catch { /* no cursor */ }
+      }
       x.sync.enabled = false; // after every sign-in sync is off until the person turns it on
       x.account.id = r.account.id; x.account.deviceId = r.deviceId;
       x.welcome.outcome = 'signed_in';
@@ -100,6 +106,14 @@ function create(deps = {}) {
     base, client, openExternal, platform, timers, now, timeouts, onDone: onFlowDone,
     getDeviceId: () => { const s = st.get(); return s && s.account.deviceId; },
   });
+  // Phase 2 history sync (counts only, off until the person turns it on through a native dialog). It reads the local gateway through the
+  // injected `gatewayGet(route)`; this module never touches the gateway token.
+  const sync = client && deps.gatewayGet ? createSync({
+    fs, dir, now, timers, client, session, state: st, gatewayGet: deps.gatewayGet, dialog: electron.dialog, version: deps.version,
+    openAccountPage: () => openExternal(base + '/account'),
+    onUnauthorized: () => { vault.clear(); cache = null; st.mutate((x) => { x.sync.enabled = false; }); sync.stop(); safe(() => ui.changed()); },
+    onChange: () => safe(() => ui.changed()),
+  }) : null;
 
   async function signOut() {
     const s = session();
@@ -111,6 +125,7 @@ function create(deps = {}) {
     }
     vault.clear(); cache = null;
     st.mutate((x) => { x.sync.enabled = false; });
+    if (sync) sync.stop();
     safe(() => ui.changed());
   }
   // GET /api/v1/me: at launch and on an explicit refresh only, never on a timer. A 401 clears the session silently.
@@ -121,7 +136,7 @@ function create(deps = {}) {
     if (r.ok) {
       if (r.account.emailVerified !== s.emailVerified || r.account.email !== s.email) { cache = Object.assign({}, s, { email: r.account.email, emailVerified: r.account.emailVerified }); vault.save(cache); safe(() => ui.changed()); }
     } else if (r.code === 'unauthorized') {
-      vault.clear(); cache = null; st.mutate((x) => { x.sync.enabled = false; }); safe(() => ui.changed());
+      vault.clear(); cache = null; st.mutate((x) => { x.sync.enabled = false; }); if (sync) sync.stop(); safe(() => ui.changed());
     }
   }
 
@@ -150,8 +165,8 @@ function create(deps = {}) {
     try {
       if (choice === 'skip') resolveWelcome('skipped');
       else if (choice === 'create' || choice === 'login' || choice === 'retry') {
-        const intent = choice === 'create' ? 'signup' : (choice === 'retry' ? flow.intent() || 'login' : 'login');
-        const ok = await flow.start(intent);
+        if (choice !== 'retry') lastIntent = choice === 'create' ? 'signup' : 'login'; // Retry repeats whatever was chosen last
+        const ok = await flow.start(lastIntent);
         showPage(ok ? pages.waiting : pages.errorFor('network'));
       } else if (choice === 'cancel') { flow.cancel(); showPage(pages.welcome); }
       else if (choice === 'reopen') flow.reopen();
@@ -206,11 +221,17 @@ function create(deps = {}) {
     const items = [];
     if (session()) items.push({ label: 'Account\u2026', click: () => act('manage') });
     else items.push({ label: 'Sign in / Create account\u2026', click: () => act('signin') });
+    if (sync) items.push(...sync.trayItems());
     return items;
   }
 
-  function start() { if (active() && session()) refresh().catch(() => {}); }
-  function shutdown() { flow.cancel(); if (welcome && welcome.timer) timers.clearTimeout(welcome.timer); welcome = null; }
+  // At launch: one GET /api/v1/me when signed in; if the person turned sync on for THIS account, its first cycle is armed (60 s out).
+  function start() {
+    if (!active() || !session()) return;
+    refresh().catch(() => {});
+    if (sync && sync.active()) sync.start();
+  }
+  function shutdown() { flow.cancel(); if (sync) sync.stop(); if (welcome && welcome.timer) timers.clearTimeout(welcome.timer); welcome = null; }
 
   return {
     base, active, view, bridge: { act, sub, upgrade }, trayItems, start, shutdown,

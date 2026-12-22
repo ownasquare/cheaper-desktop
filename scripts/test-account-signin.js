@@ -323,22 +323,30 @@ const ok = (s = STATE, c = CODE) => '/callback?code=' + c + '&state=' + s;
     assert.strictEqual((await client.historyDelete(a.token)).ok, true);
     assert.deepStrictEqual((await client.historyGet(a.token, '2026-12-01', '2026-12-31')).days, []);
   });
-  await test('history is refused, never stripped: forbidden keys, money, extra keys, bad numbers, too many days, unverified email; a bad day is listed and the rest accepted', async () => {
+  await test('history is refused, never stripped: STRUCTURE faults are a 422 that stores nothing; out-of-range VALUES are listed while the good rows are accepted (the real Worker\'s split)', async () => {
     const t = await (await signIn({ email: 'v@example.com', verified: true })).exchange();
     const u = await (await signIn({ email: 'u@example.com', verified: false })).exchange();
     const row = (extra, over) => Object.assign({ day: '2026-12-20', scope: 'all', scope_key: '', basis: 'measured', calls: 1, tokens: 1, unpriced_calls: 0 }, over || {}, extra || {});
-    const pl = (days, over) => Object.assign({ schema: 1, client: { kind: 'desktop', version: '1' }, catalog: { digest: 'd', as_of: 'x' }, days }, over || {});
-    const bad = { 'usd key': pl([row({ usd: 1 })]), 'spent key': pl([row({ spent: 1 })]), 'prompt key': pl([row({ prompt_text: 'x' })]), 'tz key': pl([row({ tz: 'UTC' })]),
-      'extra top key': pl([row()], { saved: 1 }), 'negative': pl([row({}, { calls: -1 })]), 'float': pl([row({}, { tokens: 1.5 })]), 'null count': pl([row({}, { calls: null })]),
-      'bad basis': pl([row({}, { basis: 'both' })]), 'bad scope': pl([row({}, { scope: 'model' })]), '101 days': pl(Array.from({ length: 101 }, (_, i) => row({}, { day: '2026-01-' + String((i % 28) + 1).padStart(2, '0') })).map((r, i) => Object.assign(r, { day: new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10) })).filter(Boolean)) };
-    assert.ok(Object.keys(bad).length >= 11, 'non-empty companion');
-    for (const [name, p] of Object.entries(bad)) assert.deepStrictEqual([name, (await client.historyPut(t.token, p)).code], [name, 'schema_rejected']);
+    const pl = (days, over) => Object.assign({ schema: 1, client: { kind: 'desktop', version: '0.4.1' }, catalog: { digest: 'sha256:abc', as_of: '2026-12-01' }, days }, over || {});
+    const hundredAndOne = Array.from({ length: 101 }, (_, i) => row({}, { day: new Date(Date.UTC(2026, 0, 1 + Math.floor(i / 2))).toISOString().slice(0, 10), basis: i % 2 ? 'estimated' : 'measured' }));
+    const structure = { 'usd key': pl([row({ usd: 1 })]), 'spent key': pl([row({ spent: 1 })]), 'prompt key': pl([row({ prompt_text: 'x' })]), 'tz key': pl([row({ tz: 'UTC' })]),
+      'extra top key': pl([row()], { saved: 1 }), '101 rows': pl(hundredAndOne), 'duplicate day and basis': pl([row(), row()]), 'unparseable day': pl([row({}, { day: '2026-13-45' })]),
+      'day is not a day': pl([row({}, { day: 'yesterday' })]), 'bad version': pl([row()], { client: { kind: 'desktop', version: 'one' } }), 'as_of not a date': pl([row()], { catalog: { digest: 'd', as_of: 'x' } }),
+      'missing key in a row': pl([(() => { const r = row(); delete r.tokens; return r; })()]) };
+    assert.ok(Object.keys(structure).length >= 12, 'non-empty companion');
+    for (const [name, p] of Object.entries(structure)) assert.deepStrictEqual([name, (await client.historyPut(t.token, p)).code], [name, 'schema_rejected']);
+    assert.strictEqual((await client.historyGet(t.token, '2026-01-01', '2026-12-31')).days.length, 0, 'a structure fault stored NOTHING');
+    const values = { negative: row({}, { calls: -1 }), float: row({}, { tokens: 1.5 }), 'null count': row({}, { calls: null }), 'bad basis': row({}, { basis: 'both' }), 'bad scope': row({}, { scope: 'model' }), 'before 2020': row({}, { day: '2019-05-01' }), 'in the future': row({}, { day: '2999-01-01' }) };
+    for (const [name, r] of Object.entries(values)) {
+      const out = await client.historyPut(t.token, pl([row({}, { basis: 'estimated' }), r]));
+      assert.deepStrictEqual([name, out.ok, out.accepted, out.rejected], [name, true, 1, [{ day: r.day, code: 'schema_rejected' }]], 'the good row is accepted and the bad one is listed');
+    }
     assert.strictEqual((await client.historyPut(u.token, pl([row()]))).code, 'email_unverified');
-    const mixed = await client.historyPut(t.token, pl([row(), row({}, { day: '2019-05-01' })]));
-    assert.deepStrictEqual([mixed.ok, mixed.accepted, mixed.rejected], [true, 1, [{ day: '2019-05-01', code: 'schema_rejected' }]]);
+    const raw = await fake.call('PUT', '/api/v1/history/days', { authorization: 'Bearer ' + t.token, 'content-type': 'application/json' }, '{not json');
+    assert.strictEqual(JSON.parse(raw.body).error.code, 'schema_rejected', 'bad JSON is a structure fault');
   });
   await test('sign-out then sign-in then sync leaves the server totals unchanged (the stable device id, errata A4)', async () => {
-    const pl = { schema: 1, client: { kind: 'desktop', version: '1' }, catalog: { digest: 'd', as_of: 'x' }, days: [{ day: '2026-12-19', scope: 'all', scope_key: '', basis: 'measured', calls: 4, tokens: 40, unpriced_calls: 0 }] };
+    const pl = { schema: 1, client: { kind: 'desktop', version: '0.4.1' }, catalog: { digest: 'sha256:abc', as_of: '2026-12-01' }, days: [{ day: '2026-12-19', scope: 'all', scope_key: '', basis: 'measured', calls: 4, tokens: 40, unpriced_calls: 0 }] };
     const one = await (await signIn({ email: 'again@example.com', verified: true })).exchange();
     await client.historyPut(one.token, pl);
     const before = (await client.historyGet(one.token, '2026-12-01', '2026-12-31')).days;

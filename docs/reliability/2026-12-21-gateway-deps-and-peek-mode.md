@@ -42,3 +42,24 @@ tightened).
 
 Nothing here ran a real pip, a real Python or the Electron app: the app was not launched and no installer
 was built. `package.json`'s `npm test` chain was extended but the whole chain was not run.
+
+## G38 - the gateway the desktop starts now has a log
+
+**What changed.** `src/gateway-log.js` (new) and `main.js::spawnGatewayProcess`. uvicorn used to run with
+`stdio: 'ignore'`, so a failed start (a missing dependency, a taken port) left the tray at "stopped" with
+nothing to read. Its stdout and stderr now go to `~/.cheaper/desktop-gateway.log`: opened for append at
+0600 (an older 0644 copy is tightened), the parent's copy of the descriptor is closed after the spawn, and a log
+that cannot be opened degrades to the old `ignore`. uvicorn is also started with `--no-access-log`: its
+access log prints the request line including the query string, and the dashboard is opened as
+`/dashboard?token=<secret>`, so an access log in a file would be a token log. This is the same reason
+`cheaper-app/cli/src/gateway.js` passes the flag. `cheaper maintenance` trims this file in place past 5 MiB.
+
+**Why.** Observed in `main.js` at `23e4090`: both the pip step and uvicorn were spawned with `stdio: 'ignore'`
+(the audit's G38); the CLI-started gateway already wrote a 0600 `gateway.log`.
+
+**Tests.** `scripts/test-gateway-log.js` (new, added to `npm test`): created under a missing folder and
+appended to on reopen; 0600, and an older 0644 file tightened; an unopenable path is `ignore` and never throws;
+stdout and stderr share one descriptor and `release()` closes the parent's copy; `main.js` names the log,
+passes `--no-access-log` and uses the log's stdio for the uvicorn spawn.
+
+**Not verified.** No real uvicorn was started and the Electron app was not launched.

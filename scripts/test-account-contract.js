@@ -114,14 +114,22 @@ test('client-side outcomes and unknown codes are customer-safe too, and server t
   assert.strictEqual(K.messageFor('__proto__'), K.GENERIC_MESSAGE);
   assert.strictEqual(K.messageFor(undefined), K.GENERIC_MESSAGE);
 });
-test('the module defines no password field or parameter (S7: a password is typed only on the web pages)', () => {
-  const src = fs.readFileSync(path.join(R, 'src', 'account', 'contract.js'), 'utf8');
-  assert.ok(src.length > 1000, 'read the real file');
-  // the only allowed occurrence is the contract's own error code slug, which a browser page can return
-  const rest = src.replace(/weak_password/g, '');
-  assert.ok(!/passw/i.test(rest), 'password wording outside the contract code slug');
+test('S7: no password field, parameter, prompt or argument exists anywhere in src/account, welcome pages included (a password is typed only on the web pages)', () => {
+  const dir = path.join(R, 'src', 'account');
+  const files = fs.readdirSync(dir).filter((f) => f.endsWith('.js'));
+  assert.ok(files.length >= 11, 'non-empty companion: ' + files.length + ' files scanned');
+  let sawSlug = false;
+  for (const f of files) {
+    const src = fs.readFileSync(path.join(dir, f), 'utf8');
+    assert.ok(src.length > 300, f + ' was read');
+    // the only allowed occurrence is the contract's own error code slug, which a browser page can return
+    if (/weak_password/.test(src)) sawSlug = true;
+    assert.ok(!/passw/i.test(src.replace(/weak_password/g, '')), f + ': password wording outside the contract code slug');
+  }
+  assert.ok(sawSlug, 'positive control: the scan did see the slug before it was excluded');
   assert.ok(/passw/i.test('a planted password'), 'positive control: the pattern matches');
-  assert.ok(/passw/i.test(src), 'positive control: the slug is what the scan sees before it is removed');
+  const W = require(path.join(dir, 'welcome.js'));
+  for (const u of W.buildPages({ host: 'x' }).all) assert.ok(!/passw|type=.password|<input|autocomplete/i.test(decodeURIComponent(u.slice(15))), 'a welcome page has no input of any kind');
 });
 
 console.log('\n  ' + (results.every(Boolean) ? 'all ' + results.length + ' account contract tests passed' : results.filter((x) => !x).length + ' FAILED of ' + results.length));
