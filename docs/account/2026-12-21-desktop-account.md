@@ -193,6 +193,26 @@ the spy can fail; G7 (account host blackholed, keychain unavailable, home unusab
 spawn-before-window order, `show` events, IPC handlers and tray menu are identical to the real tree (dormant) in 7 scenarios; the skip path ends in the same
 two calls; a copy with one unguarded reference throws (negative control); preload exposes exactly four extra members.
 
+## The sign-in flows through the real main.js (trio 5)
+
+`scripts/test-account-flow.js` (10 cases) drives Create and Log in end to end: the welcome (or the dashboard's Sign in) opens the authorize URL
+(exactly the contract's query keys, S256, `screen_hint`, the `platform` enum), a fake browser performs the authorize GET and POST and the
+loopback callback, the app exchanges the code, stores the session in the vault, records the account id and the non-secret device id in
+`state.json`, and finishes with the same splash and dashboard calls. Also: Cancel closes the listener and returns to the welcome; Deny shows the
+"cancelled in the browser" screen and Retry repeats the same intent; a rate-limited exchange shows its own screen; sign-out revokes best effort and clears
+within the 3-second budget even if the service never answers; a signed-in launch makes exactly one request, `GET /api/v1/me`, and arms no timer (this is
+the positive control that proves the host-allowlist spy can fail); a 401 at launch clears the session silently with no dialog; an unreachable service
+at launch changes nothing; signing in as a different account clears consent and deletes the cursor, the same account keeps its device and starts with
+sync off.
+
+G8 (no secret on disk, in IPC, in a log or in a gateway request): after a real sign-in every file under `~/.cheaper` is scanned for the device token, the
+PKCE verifier, the code and the email, in clear, base64 and hex (with a positive control); `dash.token` is byte-identical; every bridge return value is
+checked for the token, verifier, code, `state` and `chd_`; the gateway stand-in never saw an account token; no authorize URL carries the verifier or the
+token; console output is captured for the whole flow and contains none of them.
+
+A bug the first run found: `Retry` used the flow's current intent, which is empty once a flow has ended, so a Retry after Create became a Log in. The
+controller now remembers the last chosen intent.
+
 ## Tests
 
 `node scripts/test-account-contract.js` (plain node, no Electron): pin, pin can fail, non-empty companion, no billing key, regexes and

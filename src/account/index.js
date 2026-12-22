@@ -12,6 +12,7 @@
 //   Billing: no plan, tier, entitlement or price exists here (board rule 3); the bridge view never carries one.
 
 const os = require('os');
+const path = require('path');
 const nodeFs = require('fs');
 const config = require('./config');
 const K = require('./contract');
@@ -56,7 +57,8 @@ function create(deps = {}) {
   };
 
   // ---- the welcome (first-run) controller
-  let welcome = null; // {timer, probe}
+  let welcome = null; // {timer}
+  let lastIntent = 'login';
   const welcomePageUrls = () => pages.all;
 
   function resolveWelcome(outcome) {
@@ -85,7 +87,10 @@ function create(deps = {}) {
     const s = { v: 1, token: r.token, accountId: r.account.id, email: r.account.email, emailVerified: r.account.emailVerified, deviceId: r.deviceId };
     vault.save(s); cache = s;
     st.mutate((x) => {
-      if (x.sync.accountId && x.sync.accountId !== r.account.id) x.sync = { enabled: false, accountId: null, consentedAt: null, consentVersion: null, sinceDay: null };
+      if (x.sync.accountId && x.sync.accountId !== r.account.id) { // a different account: nothing from the old one may upload to the new one
+        x.sync = { enabled: false, accountId: null, consentedAt: null, consentVersion: null, sinceDay: null };
+        try { fs.unlinkSync(path.join(dir, 'sync-state.json')); } catch { /* no cursor */ }
+      }
       x.sync.enabled = false; // after every sign-in sync is off until the person turns it on
       x.account.id = r.account.id; x.account.deviceId = r.deviceId;
       x.welcome.outcome = 'signed_in';
@@ -150,8 +155,8 @@ function create(deps = {}) {
     try {
       if (choice === 'skip') resolveWelcome('skipped');
       else if (choice === 'create' || choice === 'login' || choice === 'retry') {
-        const intent = choice === 'create' ? 'signup' : (choice === 'retry' ? flow.intent() || 'login' : 'login');
-        const ok = await flow.start(intent);
+        if (choice !== 'retry') lastIntent = choice === 'create' ? 'signup' : 'login'; // Retry repeats whatever was chosen last
+        const ok = await flow.start(lastIntent);
         showPage(ok ? pages.waiting : pages.errorFor('network'));
       } else if (choice === 'cancel') { flow.cancel(); showPage(pages.welcome); }
       else if (choice === 'reopen') flow.reopen();
