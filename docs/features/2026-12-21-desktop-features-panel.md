@@ -59,9 +59,9 @@ search, disabled and busy switches, the info tip, a static check that handlers, 
 these cases keep it tolerant of them, so a gateway that sends them never breaks the panel or its counts. They read
 `scripts/fixtures/features_payload_profile.json`, a byte copy of cheaper-app's `cli/assets/gateway/tests/fixtures/features_payload_profile.json`
 (real gateway output in five states: `shipped_default`, `default`, `applied_exact`, `custom`, `paused`; 28,156 bytes, sha256 `994a32b5e4da...`;
-copied 2026-12-22 from the cheaper-app worktree `savings-profiles-91dbdf`, where that file had an uncommitted edit on top of `c2f53608`, so check it
-against cheaper-app `origin/dev` before relying on the copy being current). The tests assert only shape and rows, never the profile's wording
-(`note`, `status.text`), which the server owns.
+copied 2026-12-22 from the cheaper-app worktree `savings-profiles-91dbdf` at its commit `c8f99d50`, byte-identical when checked just before the push; whether
+that commit is on cheaper-app `origin/dev` yet is unverified). The tests assert only shape and rows, never the profile's wording (`note`,
+`status.text`), which the server owns. To refresh the copy, re-copy that file and run the test.
 
 - every state passes `viewOf` as `ok` with the counts its rows imply (hand-written known answers, plus counts derived from the raw rows), identical to
   the same payload with `profile` and every `profile_state` removed, and also through `createClient.snapshot`;
@@ -77,8 +77,14 @@ against cheaper-app `origin/dev` before relying on the copy being current). The 
 - **premise: `DEEP_LINK_TABS` in `main.js` includes `features`** (parsed from the source, with positive controls). The behavioural deep-link test is
   `scripts/test-deeplink-features.js`; this one only pins the allowlist entry beside the profile work.
 
-Ran 2026-12-22 through heavy-run (`--local`), explicit paths: see the results recorded below. Electron itself was not launched, and neither the Features
-tab in the gateway dashboard nor the profile control was opened or rendered by this change.
+**Ran 2026-12-22** through heavy-run (`--remote-only`, on FMP-2022-1; the `--local` queue had 13 or more runs ahead) with explicit paths, at desktop
+`8269cc2`: `node scripts/test-features.js` printed 21 `ok` lines and `all features tests passed` (exit 0); `node scripts/check-deeplink.js` printed
+`all 43 deep-link checks passed` (exit 0, with `.github/` checked out so its CI rows ran). **Red-green-red**, in scratch copies of the tree: the
+unmutated copy stayed at 21 ok, and eight planted defects each turned their named test red (a `viewOf` that rejects a payload carrying `profile`;
+`source` clipped to 5 characters; `itemOf` dropping a row that carries `profile_state`; `viewOf` reading `payload.profile.version` unguarded;
+`itemOf` copying `profile_state`; `main.js` loading `renderer/index.html` in place of the dashboard URL; a `loadFile(` call under `src/`; `features`
+dropped from `DEEP_LINK_TABS`). Not run: Electron, the gateway dashboard's Features tab, and the profile control itself (it is not in this repo). No
+defect was found in `src/features.js` or `renderer/features.js`.
 
 ## What it touches
 
