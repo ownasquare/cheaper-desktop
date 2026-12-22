@@ -1,0 +1,44 @@
+# Gateway dependencies and peek.json mode (2026-12-21)
+
+Thread: reliability-gc (the cheaper-app readiness audit, gaps G06 and G07). The cheaper-app side, the
+audit's evidence tags and the other fixes are in `cheaper-app/docs/reliability/2026-12-21-reliability-and-storage-hardening.md`.
+
+## What changed
+
+- `src/gateway-deps.js` (new) and `main.js::spawnGatewayProcess`. The app used to run
+  `python -m pip install -r requirements.txt --quiet --break-system-packages` on EVERY gateway start with
+  its output discarded. It now runs `ensureDeps`: (1) probe `import fastapi, uvicorn, httpx` and run nothing
+  when it passes; (2) otherwise a plain `pip install -r`; (3) only if that fails, retry with the PEP 668
+  override and report that it was needed; (4) if neither works, log the tail of pip's own message
+  (at most 300 characters) and carry on, so uvicorn reports what is actually missing. It is async, and
+  `stopGateway()` cancels it through the returned handle's `kill()`.
+- `main.js::refreshPeek` writes `~/.cheaper/peek.json` at mode 0600 and tightens an older 0644 copy
+  (the mode argument only applies when a file is created). The cheaper-app side redacts credential-shaped text
+  from the prompt snippets the report carries.
+
+## Why
+
+Observed in `main.js` at `23e4090`: the unconditional `--break-system-packages` call with `stdio: 'ignore'`,
+and a `writeFileSync` of the peek report with no mode. A silent, unpinned install into the user's own
+interpreter at every launch can break their other Python tools and fails invisibly offline; the CLI's own
+`installGatewayDeps` already did it in the right order (plain first, override on failure).
+
+## What it affects
+
+Every desktop launch (one cheap import probe instead of a pip run) and the first launch on a machine
+without the dependencies (a plain install first). `requirements.txt` still has lower bounds only and no
+hashes: a pinned, hashed private virtualenv is the fuller fix and is not built here.
+
+## Tests
+
+`scripts/test-gateway-deps.js` (new, added to `npm test`): pip is never run when the imports resolve (three
+starts, three probes, zero pip calls); a missing dependency gets a plain install with no override flag; the
+override is tried only after the plain install fails and the result says so; a double failure is a bounded
+message and no throw; a python that cannot run is reported once; `kill()` stops the running child and any
+later step; and two source checks on `main.js` (no pip spawn or override flag, `peek.json` written 0600 and
+tightened).
+
+## Not verified
+
+Nothing here ran a real pip, a real Python or the Electron app: the app was not launched and no installer
+was built. `package.json`'s `npm test` chain was extended but the whole chain was not run.

@@ -18,6 +18,8 @@ const { autoUpdater } = require('electron-updater');
 const analytics = require('./src/analytics');
 // Feature toggles: the gateway's GET/PUT /api/v1/features, validated and cached in src/features.js.
 const features = require('./src/features');
+// Python dependency preparation for the gateway: probe first, plain pip second, the PEP 668 override last.
+const { ensureDeps } = require('./src/gateway-deps');
 
 const PORT = process.env.CHEAPER_PORT || '8787';
 let tray = null;
@@ -285,12 +287,13 @@ function startGateway() {
 function spawnGatewayProcess() {
   const dir = gatewayDir();
   const python = py();
-  // Install deps OFF the main thread — a first-run pip download must never block
-  // the UI/IPC/tray. When it finishes, spawn uvicorn.
-  const pip = starting = spawn(python, ['-m', 'pip', 'install', '-r',
-    path.join(dir, 'requirements.txt'), '--quiet', '--break-system-packages'], { stdio: 'ignore' });
-  pip.on('error', () => {}); // pip/python missing is non-fatal here; the uvicorn spawn reports it
-  pip.on('close', () => {
+  // Prepare deps OFF the main thread — a first-run pip download must never block the UI/IPC/tray.
+  // `ensureDeps` runs NOTHING when the gateway's imports already resolve (the normal case after the
+  // first launch; this used to run pip with the PEP 668 override forced on every start), tries a plain
+  // install first and only then the PEP 668 override. When it finishes, spawn uvicorn.
+  const pip = starting = ensureDeps({ python, requirementsFile: path.join(dir, 'requirements.txt') });
+  pip.promise.then((deps) => {
+    if (deps && deps.error) console.error('[cheaper] gateway dependencies: ' + deps.error); // not fatal: uvicorn reports what is missing
     if (starting !== pip) return; // superseded or cancelled by stopGateway()
     starting = null;
     gateway = spawn(python, ['-m', 'uvicorn', '--app-dir', path.join(dir, 'app'),
@@ -791,7 +794,11 @@ function refreshPeek() {
     const report = require(dir).scan({});
     const outDir = path.join(os.homedir(), '.cheaper');
     fs.mkdirSync(outDir, { recursive: true });
-    fs.writeFileSync(path.join(outDir, 'peek.json'), JSON.stringify(report));
+    // Private to the user (readiness gap G07): the report carries snippets of their own prompts.
+    // The mode argument only applies when the file is created, so an older 0644 copy is tightened.
+    const peekFile = path.join(outDir, 'peek.json');
+    fs.writeFileSync(peekFile, JSON.stringify(report), { mode: 0o600 });
+    try { fs.chmodSync(peekFile, 0o600); } catch { /* best effort */ }
   } catch { /* never let a peek failure crash or interrupt the app */ }
 }
 
