@@ -82,6 +82,25 @@ order and focus, equal sizing, B and C keep Skip, noscript links only, the click
 theme (7 pairs x 2 themes) with a failing control, no opacity or motion, CSS-only info panel, no price or plan wording and no password field,
 hostile host escaped, and only screen B depends on the host.
 
+## PKCE and the loopback listener (trio 3a)
+
+`src/account/pkce.js`: a 32-byte verifier and an independent 32-byte `state` (43 base64url characters each, the contract shapes), the S256
+challenge, a constant-time compare. The verifier lives only in the main process's memory for one sign-in and is sent once, in the body
+of the token exchange; it is never persisted, logged, put in a URL or in an IPC payload.
+
+`src/account/loopback.js`: the one-shot listener of RFC 8252. It binds `127.0.0.1` on an OS-chosen port only while a sign-in is pending
+and accepts only `GET /callback` whose query is exactly `{code, state}` or `{error=access_denied, state}`, with the Host header the
+listener itself owns (so a page on another origin cannot reach it by DNS rebinding), the right `state` (constant time) and a code of the
+contract shape. The first valid callback wins and is answered with a static page (no script, `Referrer-Policy: no-referrer`,
+`Cache-Control: no-store`); the listener then closes. Every other request gets an empty 404 and the listener stays open, so a stranger on
+the machine cannot end the sign-in by knocking; a late callback after cancel, success or the 10-minute timeout meets a closed socket. The
+module has no `console` call and never stores or throws the URL.
+
+Tests: `scripts/test-account-signin.js` (12 cases so far; later sections add the client and the whole flow): the RFC 7636 appendix B known
+answer (and a one-character variant that must not match), shapes, a fixed-rng known answer, 22 refused request shapes with the listener
+staying open, first-valid-wins with a twin refused or reset, denied handling, timeout via injected timers (ten minutes), idempotent cancel,
+no console in the modules and a silent full run (a positive control proves the pattern can match).
+
 ## Tests
 
 `node scripts/test-account-contract.js` (plain node, no Electron): pin, pin can fail, non-empty companion, no billing key, regexes and
