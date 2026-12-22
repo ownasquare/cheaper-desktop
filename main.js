@@ -24,6 +24,7 @@ const { ensureDeps } = require('./src/gateway-deps');
 const brand = require('./src/brand');
 // The desktop-started gateway's log file (opened 0600, append).
 const gatewayLog = require('./src/gateway-log');
+const peekDisk = require('./src/peek-disk');
 
 const PORT = process.env.CHEAPER_PORT || '8787';
 let tray = null;
@@ -798,11 +799,10 @@ function refreshPeek() {
     const report = require(dir).scan({});
     const outDir = path.join(os.homedir(), '.cheaper');
     fs.mkdirSync(outDir, { recursive: true });
-    // Private to the user (readiness gap G07): the report carries snippets of their own prompts.
-    // The mode argument only applies when the file is created, so an older 0644 copy is tightened.
-    const peekFile = path.join(outDir, 'peek.json');
-    fs.writeFileSync(peekFile, JSON.stringify(report), { mode: 0o600 });
-    try { fs.chmodSync(peekFile, 0o600); } catch { /* best effort */ }
+    // The live report carries snippets of the user's own prompts; the copy on disk keeps none and is
+    // private to the user (readiness gap G07). peekDisk drops every prompt-bearing key and writes a
+    // 0600 temp file that is renamed into place, which also replaces an older 0644 copy.
+    peekDisk.writeReport(path.join(outDir, 'peek.json'), report);
   } catch { /* never let a peek failure crash or interrupt the app */ }
 }
 

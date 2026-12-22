@@ -63,3 +63,26 @@ stdout and stderr share one descriptor and `release()` closes the parent's copy;
 passes `--no-access-log` and uses the log's stdio for the uvicorn spawn.
 
 **Not verified.** No real uvicorn was started and the Electron app was not launched.
+
+## G07, second half: `peek.json` keeps no prompt text
+
+**What changed.** `refreshPeek` in `main.js` no longer serialises the live scan report. It calls
+`src/peek-disk.js` (`writeReport`), which drops every `text`, `prompt` and `snippet` key at any depth and writes
+a 0600 temp file that is renamed over `~/.cheaper/peek.json` (so a reader never sees half a file, and an older
+0644 copy is replaced). The window's own Peek view and the `peek:scan` IPC still print the snippets: they read
+the live, in-memory report, which this change does not touch.
+
+**Why.** The snippet was the one place Cheaper kept prompt text after classifying it, product copy says it
+"classifies prompt text only", and nothing reads it from the file: the dashboard's opportunity rows show the
+route, the saving, the source and the reason. The same change in cheaper-app (`cli/src/peek/persist.js`)
+writes the CLI's copy, scrubs files older builds wrote, makes `cheaper doctor` report them and removes the file
+on uninstall. The desktop module mirrors the CLI's instead of requiring it because the desktop loads whichever
+CLI build it finds and an older one has no such module.
+
+**Tests.** `scripts/test-peek-disk.js` (new, in `npm test`): the canary is in the live report; every nested
+prompt key is dropped and no other value is; the input is not mutated; the file holds no canary, is 0600 and
+replaces an older 0644 copy; no temp file survives a failed write; `main.js` writes through the module and no
+longer serialises the report itself.
+
+**Not verified.** The Electron app was not launched. A CLI build older than this change keeps writing its own
+copy (with snippets) when `cheaper launch` runs it; the maintenance pass of a current CLI strips that file.

@@ -117,12 +117,16 @@ t('main.js no longer runs pip by itself or carries --break-system-packages', () 
   assert.ok(/require\('\.\/src\/gateway-deps'\)/.test(main), 'main.js does not use gateway-deps');
   assert.ok(/ensureDeps\(\{/.test(main), 'spawnGatewayProcess does not call ensureDeps');
 });
-t('main.js writes peek.json at mode 0600 and tightens an existing copy', () => {
+// The 0600 write moved out of main.js into src/peek-disk.js with the prompt-text fix (G07, second half), so
+// this follows it: main.js must hand the report to that module, and the module must create it 0600.
+// scripts/test-peek-disk.js proves the behaviour (0600, an older 0644 copy replaced, no temp file left).
+t('main.js writes peek.json through peek-disk, which creates it at mode 0600', () => {
   const i = main.indexOf("'peek.json'");
-  assert.ok(i > 0);
-  const near = main.slice(i - 200, i + 500);
-  assert.ok(/mode:\s*0o600/.test(near), 'the write has no mode argument');
-  assert.ok(/chmodSync\(peekFile,\s*0o600\)/.test(near), 'an older 0644 copy is not tightened');
+  assert.ok(i > 0, 'main.js no longer names peek.json: this test would pass over nothing');
+  assert.ok(/peekDisk\.writeReport\(/.test(main.slice(i - 200, i + 200)), 'main.js does not write peek.json through peek-disk');
+  const mod = fs.readFileSync(path.join(__dirname, '..', 'src', 'peek-disk.js'), 'utf8');
+  assert.ok(/mode:\s*0o600/.test(mod), 'peek-disk creates the file without a mode argument');
+  assert.ok(/chmodSync\(tmp,\s*0o600\)/.test(mod), 'peek-disk does not tighten the temp file');
 });
 
 Promise.all(pending).then(() => { if (failed) { console.log(failed + ' failed'); process.exit(1); } console.log('all ok'); });

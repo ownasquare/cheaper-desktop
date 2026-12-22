@@ -256,8 +256,11 @@ the server totals unchanged (with the doubling negative control); tray rows; and
 
 All plain node (stubbed electron, a local gateway stand-in, a strict fake account service on loopback); run through heavy-run on a remote host at the merged tip
 of `origin/dev` on 2026-12-21: `test-account-contract` 12, `-state` 24, `-welcome` 16, `-signin` 31, `-vault` 12, `-skip` 34, `-removal` 13, `-flow` 10, `-sync` 27 (all
-passed), plus the pre-existing `check-deeplink` (39 checks), `check-workflows`, `test-analytics` (84), `test-features`, `test-main-analytics` (8), `test-gateway-deps` and
-`test-gateway-log` from other lanes, all green. The control for the shared files: `test-main-analytics` at `origin/dev` 11190db before this lane, with no local changes,
+passed), plus the pre-existing `check-deeplink` (39 checks), `check-workflows`, `test-features`, `test-main-analytics` (8), `test-gateway-deps` and `test-gateway-log` from other lanes, all green.
+`test-analytics` passes (86 tests) when `CHEAPER_CLI_DIR` points at the cheaper-app `cli` folder (run on this Mac). On a remote heavy-run host (no `node_modules/cheaper`) it exits 2 after the brand-registry lane's
+merge (`src/analytics.js` now requires `src/brand.js`, which reads `brand_core.js` from the cheaper-app CLI): "the brand registry cannot be read ... link node_modules/cheaper or set CHEAPER_CLI_DIR". That is not caused by
+the account layer: `test-account-removal` runs it in the real tree and in both removal copies and they fail identically (same status, same first line), and the removal test now compares every pre-existing script with
+its own control instead of assuming green. The control for the shared files: `test-main-analytics` at `origin/dev` 11190db before this lane, with no local changes,
 printed "all 6 main.js analytics tests passed" on the same host; it now has 8 (the "no account layer" case is reworded and the seam table and real-view cases added).
 
 The guarantees of design section 10, where each is proved:
@@ -327,9 +330,13 @@ The removal test has its own negative control (a copy with one unguarded `accoun
 `scripts/smoke-welcome-window.js` runs under a real Electron with the REAL `preload.js` and `src/account` and the same will-navigate, before-input-event and `account:welcome` wiring as `main.js` (that handler is
 a copy), against hidden windows, a loopback base and a recording shell; it never touches safeStorage. It checks: the data: page loads and `getURL()` equals the exact string; the bridge is exposed; autofocus lands on
 Skip; a REAL mouse click on Skip resolves through the bridge and `senderFrame` is the main frame; with no preload the same click on Create is a form navigation seen by `will-navigate` and starts the sign-in; Escape and
-Enter reach `before-input-event` and skip; a dashboard-origin page calling `accountWelcome` gets `false`. Result: see the block below (filled in after the run).
-
-RESULT: pending at the time of this commit.
+Enter reach `before-input-event` and skip; a dashboard-origin page calling `accountWelcome` gets `false`. RESULT: **NOT RUN (unverified: no real-window check was performed).** I unzipped the cached `electron-v31.7.7-darwin-arm64.zip` (from `~/Library/Caches/electron`, no download) into the session scratchpad and asked heavy-run for a local slot
+(`--local --reason`, 15-minute wait); this Mac's load stayed at 28 or more (23 to 89), heavy-run ended with "NOT RUN ... load at 28 or more. Report this rather than retrying" (exit 75), and I did not bypass it. The extracted binary was
+removed afterwards. The script passes `node --check` but has never executed. **This is a blocker line for filling the base constant**: run it once, as `unzip` the same cached zip into an empty folder and then
+`<folder>/Electron.app/Contents/MacOS/Electron scripts/smoke-welcome-window.js` through `heavy-run.py --local --reason "..."` on a quiet machine, read every PASS or FAIL line, and fix `welcome.js` or `index.js` for any FAIL before release.
+Until then these remain assumptions: that a click on a `data:` page reaches the bridge or `will-navigate` for the `formaction` fallback, that `webContents.getURL()` returns the exact string loaded, that `autofocus` lands on a button, that
+`event.senderFrame.parent` is null for the main frame on Electron 31, and that `sendInputEvent` Enter and Escape reach `before-input-event`. Skip does not depend on any one of them: Escape, the watchdog, a deep link, a second
+instance, a tray click and a failed load each resolve the welcome with no page cooperation, and each is tested against the stub.
 
 ## Decisions, deviations and open questions
 
@@ -374,3 +381,15 @@ they predate this work and are reachable by any page the window loads: a follow-
 | Reliability (service client) | Bounded timeouts, closed-schema validation both ways, backoff on 429 and 5xx, 401 clears silently, sync never advances its cursor on a partial read | tested with injected faults |
 | Consistency (service client) | Counts only and never combining bases; the vendored contract is pinned by digest; a different account never inherits consent or a cursor | drift and identity tests |
 | Redundancy | The account is on no critical path: with the base empty, the host dead, the keychain absent or the home unusable the app is today's app | G7 blackhole test |
+
+## Must-nots recorded for the other lanes (errata A5)
+
+- `account.cheaper.app` is never listed in `CHEAPER_ADMIN_ORIGINS` (the gateway's admin CORS allowlist), and the account pages never live on the apex origin `https://cheaper.app` or on `www`: the native routes refuse any
+  Origin, and the fake service is tested with the apex, `www`, `null`, the loopback and the account origin itself.
+- No account code is imported by the gateway, and the gateway's `Feature.tier` stays None; nothing here defines a price, plan, tier or entitlement.
+
+## Commits on `origin/dev` (read back with the lander)
+
+`067a150` contract and pin, `be650bf` base and state, `5161cde` welcome pages, `e6c4faa` PKCE and loopback, `23e4090` client and fake service, `f541280` vault, `cdda4a3` controller and seam (merged as `87d4d60`),
+`34e20fd` flows and G8, `2d6f9a0` sync (merged as `e66720e`), `5b3704b` mutation driver, S7 and the smoke script (merged as `bf04f3d`), `0b0ec31` the removal control. Merges of other lanes' work kept both sides each time
+(`package.json`'s `test` chain was the only conflict, three times).
