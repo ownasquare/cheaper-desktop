@@ -41,26 +41,34 @@ function money(n) {
 
 // ---- families ---------------------------------------------------------------
 
-// Amber (hues ~20-60) is reserved for "savings" everywhere in this UI, so family hues
-// stay outside it. Unknown families get a stable hue from their name, never a random one.
-const FAMILIES = {
-  claude: { label: 'Claude', hue: 265 }, anthropic: { label: 'Claude', hue: 265 },
-  openai: { label: 'OpenAI', hue: 160 }, codex: { label: 'Codex', hue: 160 },
-  grok: { label: 'Grok', hue: 200 }, xai: { label: 'xAI', hue: 200 },
-  meta: { label: 'Meta', hue: 225 }, mistral: { label: 'Mistral', hue: 330 },
-  composer: { label: 'Composer', hue: 300 }, gemini: { label: 'Gemini', hue: 190 },
-  deepseek: { label: 'DeepSeek', hue: 215 }, qwen: { label: 'Qwen', hue: 285 },
-  kimi: { label: 'Kimi', hue: 140 },
-};
+// Family labels and hues come from the brand registry that ships in the bundled CLI (src/brand.js), the same words and
+// hues the CLI and the gateway dashboard use. This file holds no provider roster. The registry's hues are all >= 60, so
+// they stay outside the amber band that is reserved for "savings" in this UI. A family the registry does not know gets a
+// stable hue from its name, never a random one, and its own name capitalised.
+const brand = require('./brand');
 function hashHue(s) {
   let h = 0;
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
   return 60 + (h % 300);
 }
+const capitalise = (k) => (k ? k.charAt(0).toUpperCase() + k.slice(1) : 'Unknown');
+// The shared core indexes names in plain objects, so a lookup of 'constructor' or '__proto__' answers with a known entity that
+// has no label. Only an entity with a real label and hue counts as found.
+const usable = (e) => !!e && e.known !== false && typeof e.label === 'string' && e.label !== '' && typeof e.hue === 'number' && Number.isFinite(e.hue);
 function familyInfo(key) {
   const k = String(key || '').toLowerCase();
-  if (FAMILIES[k]) return FAMILIES[k];
-  return { label: k ? k.charAt(0).toUpperCase() + k.slice(1) : 'Unknown', hue: hashHue(k) };
+  const core = brand.current();
+  if (core && k) {
+    try {
+      // A canonical provider key (anthropic, openai, google, xai, moonshot, microsoft ...): the registry's label and hue.
+      const p = core.providerByKey(k);
+      if (usable(p)) return { label: p.label, hue: p.hue };
+      // An alias the gateway might send (claude, codex, gemini, grok, kimi ...): keeps the word it was sent, takes its family's hue.
+      const a = core.provider(k);
+      if (usable(a)) return { label: capitalise(k), hue: a.hue };
+    } catch { /* an unreadable registry is the same as none */ }
+  }
+  return { label: capitalise(k), hue: hashHue(k) };
 }
 
 // ---- contract validation ------------------------------------------------------
@@ -328,6 +336,22 @@ function readinessView(norm, paid, failMessage) {
 const PEEK_STATUS = ['supported', 'experimental'];
 const PEEK_TIERS = ['haiku', 'sonnet', 'opus'];
 
+// The name a harness row is printed under: the registry's own label for the CLI's stable key (or, for an older CLI that sends
+// none, for the label it sent), so the desktop prints the same name the CLI and the dashboard do. A harness the registry does
+// not know keeps the cleaned label the CLI sent.
+function harnessName(h) {
+  const sent = cleanStr(String(h.label || ''), 60);
+  const core = brand.current();
+  if (core) {
+    try {
+      const e = (typeof h.key === 'string' && h.key ? core.harnessByKey(h.key) : null) || core.harness(h.label);
+      if (usableName(e)) return { label: e.label, fromRegistry: true };
+    } catch { /* an unreadable registry is the same as none */ }
+  }
+  return { label: sent || 'Unknown', fromRegistry: false };
+}
+const usableName = (e) => !!e && e.known !== false && typeof e.label === 'string' && e.label !== '';
+
 function peekView(report) {
   if (!report || typeof report !== 'object' || report.error) {
     return { state: 'unavailable', message: String((report && report.error) || 'no result'), harnesses: [], opportunities: [] };
@@ -337,9 +361,14 @@ function peekView(report) {
     const calls = isNum(h.calls) && h.calls > 0 ? h.calls : 0;
     const down = isNum(h.downgradable) && h.downgradable > 0 ? Math.min(h.downgradable, calls) : 0;
     const ratio = calls ? down / calls : null;
+    const name = harnessName(h);
     return {
-      key: cleanStr(String(h.label || ''), 60) || 'harness',
-      label: cleanStr(String(h.label || ''), 60) || 'Unknown',
+      // The CLI's stable key (claude-code, codex ...) when it sends one, so a row can be matched to the registry; the cleaned
+      // label is only the fallback for a CLI that sends none.
+      key: cleanStr(h.key, 60) || cleanStr(String(h.label || ''), 60) || 'harness',
+      label: name.label,
+      // Identity the CLI attached to the row, passed through untouched when it is a plain object; null otherwise.
+      brand: h.brand && typeof h.brand === 'object' && !Array.isArray(h.brand) ? h.brand : null,
       status: PEEK_STATUS.includes(h.status) ? h.status : 'unsupported',
       hasCalls: calls > 0,
       ratioText: ratio === null ? '' : Math.round(ratio * 100) + '%',
@@ -350,7 +379,7 @@ function peekView(report) {
       note: calls ? '' : String(h.note || h.error || '—').slice(0, 160),
       geo: { down: ratio === null ? 0 : clampPct(r1(ratio * 100)) },
       vals: [down, calls],
-      aria: String(h.label || 'harness') + ': ' + down + ' of ' + calls + ' calls could have used a cheaper model',
+      aria: (name.fromRegistry ? name.label : String(h.label || 'harness')) + ': ' + down + ' of ' + calls + ' calls could have used a cheaper model',
     };
   });
   const ex = [];

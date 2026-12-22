@@ -9,6 +9,17 @@ const assert = require('assert');
 const path = require('path');
 const A = require(path.resolve(__dirname, '..', 'src', 'analytics.js'));
 
+// Family labels and peek harness labels come from the brand registry in the bundled CLI (src/brand.js), so this suite loads it
+// first and FAILS CLOSED when it cannot: a run that silently fell back to capitalised names would pin the wrong words.
+// CHEAPER_CLI_DIR (tests only; the app has no such override) names the CLI folder when node_modules/cheaper is not linked.
+const brand = require(path.resolve(__dirname, '..', 'src', 'brand.js'));
+const CLI_DIR = process.env.CHEAPER_CLI_DIR || brand.cliDir({ root: path.resolve(__dirname, '..') });
+if (!brand.load(CLI_DIR)) {
+  console.error('test-analytics: the brand registry cannot be read under ' + CLI_DIR + ' (' + brand.status().error + ').');
+  console.error('  link node_modules/cheaper (npm install) or set CHEAPER_CLI_DIR to the cheaper-app cli folder.');
+  process.exit(2);
+}
+
 const results = [];
 async function test(name, fn) {
   try { await fn(); results.push([name, true]); console.log('  ✓ ' + name); }
@@ -147,6 +158,23 @@ const payload = (waterfall, more) => ({ waterfall, ...(more || {}) });
     assert.strictEqual(a.hue, b.hue);
     assert.ok(a.hue >= 60 && a.hue < 360);
     assert.strictEqual(A.familyInfo('claude').label, 'Claude');
+  });
+  await test('registry families: google, moonshot and microsoft get their registry label and hue (they were hashed before)', () => {
+    const reg = brand.current().registry();
+    for (const key of ['google', 'moonshot', 'microsoft']) {
+      const p = reg.providers.find((x) => x.key === key);
+      assert.ok(p, key + ' is a registry provider');
+      assert.deepStrictEqual(A.familyInfo(key), { label: p.label, hue: p.hue }, key);
+    }
+  });
+  await test('alias families keep the word they were sent and take their family hue; prototype names are unknown, not a crash', () => {
+    const reg = brand.current().registry();
+    const xai = reg.providers.find((x) => x.key === 'xai');
+    assert.deepStrictEqual(A.familyInfo('grok'), { label: 'Grok', hue: xai.hue });
+    for (const k of ['constructor', '__proto__']) {
+      const f = A.familyInfo(k);
+      assert.strictEqual(typeof f.label, 'string'); assert.ok(Number.isFinite(f.hue) && f.hue >= 60, k);
+    }
   });
 
   console.log('presenter (5% re-animation rule)');
