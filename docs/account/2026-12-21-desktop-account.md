@@ -129,6 +129,22 @@ entitlements, tier, price, nested), 11 malformed-field variants, all 22 contract
 payloads plus unverified plus a mixed accept/reject, and sign-out then sign-in then sync leaving totals unchanged (with the negative control
 that without the stored device id the totals double).
 
+## The vault (trio 3c)
+
+`src/account/vault.js` keeps the device token (and the email, which only the ciphertext holds) in `~/.cheaper/account/session.enc`, mode 0600,
+as Electron `safeStorage` ciphertext, main process only. If safeStorage is missing, unavailable, throws, or on Linux selected the plain-text
+`basic_text` backend (or has not yet chosen a backend, `unknown`), the session is kept in MEMORY ONLY and `persisted()` is false, which makes the
+bridge say `persisted:false` so the dashboard prints its keychain notice; a plaintext file is never written, and a stale ciphertext file is removed
+when a memory-only session replaces it. A symlink where the file should be is never written through; writes go to a temp file then rename; a
+tampered, truncated or wrong-shape file reads as signed out and is deleted. The token is never returned through the bridge.
+
+Tests: `scripts/test-account-vault.js` (12 cases) with a fake safeStorage that does real AES-256-GCM, so "no token or email in the clear" is a
+statement about real ciphertext: the file is scanned for the token, the email (whole and local part), the account id, the device id and `chd_`
+in clear, base64 and hex, with a positive control; round trip through a fresh vault object; modes (POSIX only, skipped and logged on win32);
+six memory-only variants; stale-file removal; four corruption variants plus valid ciphertext of the wrong shape; refused wrong-shape save; idempotent
+clear; a failing rename; a symlink (POSIX only); no console and no `dash.token` in the module. What this does NOT prove: real `safeStorage` on macOS,
+Windows or Linux (unverified, manual check in the final section).
+
 ## Tests
 
 `node scripts/test-account-contract.js` (plain node, no Electron): pin, pin can fail, non-empty companion, no billing key, regexes and
