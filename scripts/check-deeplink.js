@@ -126,6 +126,28 @@ checks.push(
     !!(pkg.dependencies && pkg.dependencies['electron-updater'])],
 );
 
+// --- window reasons and the optional account layer (src/account). The account layer is optional and removable, so the checks
+// that need its files apply only while they exist; the reason rule applies either way (it is what keeps Skip from dead-ending).
+const code = main.replace(/^\s*\/\/.*$/gm, '');
+checks.push(
+  ["showWindow() takes a reason and defaults to 'silent'; only whenReady's launchReason can say 'normal'",
+    /function showWindow\(reason = 'silent'\)/.test(code) && (code.match(/'normal'/g) || []).length === 1],
+  ['no showWindow() call omits its reason and no bare showWindow reference is handed to Electron as a callback',
+    !/showWindow\s*\(\s*\)/.test(code) && !/showWindow\b(?!\s*\()/.test(code.replace(/function showWindow/, ''))],
+);
+const accountWelcome = path.join(R, 'src', 'account', 'welcome.js');
+if (fs.existsSync(accountWelcome)) {
+  const W = require(accountWelcome);
+  const pages = W.buildPages({ host: 'account.cheaper.app' }).all.map((u) => decodeURIComponent(u.slice('data:text/html,'.length)));
+  checks.push(
+    ['will-navigate hands cheaper-welcome:// to the account layer through a null-safe guard, inside the same handler',
+      /will-navigate['"][\s\S]{0,400}account && account\.navigate\([\s\S]{0,200}isAllowedNavigation/.test(main)],
+    ['every account page main.js can load is in trustedDataPages by exact string', /for \(const p of account\.trustedPages\(\)\) trustedDataPages\.add\(p\)/.test(main)],
+    ['the welcome pages carry exactly ONE inline script, allowed by its sha256 hash, and no external script (10+ pages checked)',
+      pages.length >= 10 && pages.every((p) => (p.match(/<script/g) || []).length === 1 && !/<script[^>]*\bsrc\b/i.test(p) && p.includes("script-src '" + W.SCRIPT_HASH + "'"))],
+  );
+}
+
 let bad = 0;
 for (const [name, ok] of checks) {
   console.log((ok ? '  ✓ ' : '  ✗ ') + name);

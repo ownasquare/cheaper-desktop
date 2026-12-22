@@ -110,6 +110,13 @@ jobs:
           echo "bundling CLI version $(node -p "require('../cheaper-app/cli/package.json').version")"
       - name: Install dependencies
         run: npm install
+      - name: Test before any build
+        # `npm test` is plain-node scripts only: a stubbed electron, a local gateway stand-in and a fake account service on
+        # loopback. No browser, no Electron window, no network beyond 127.0.0.1. Before this step existed this workflow ran
+        # no tests at all, so the account layer's guarantees (a skipped install is today's app; Skip never dead-ends; the
+        # removal test) could have been broken and still shipped. POSIX-only assertions (file modes, symlinks) skip themselves
+        # and say so on win32.
+        run: npm test
       - name: Install Trusted Signing CLI (Windows)
         if: matrix.os == 'windows-latest' && env.HAS_AZURE_SIGNING == 'true'
         run: cargo install trusted-signing-cli

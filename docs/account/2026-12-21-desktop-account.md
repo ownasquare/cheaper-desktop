@@ -129,6 +129,70 @@ entitlements, tier, price, nested), 11 malformed-field variants, all 22 contract
 payloads plus unverified plus a mixed accept/reject, and sign-out then sign-in then sync leaving totals unchanged (with the negative control
 that without the stored device id the totals double).
 
+## The vault (trio 3c)
+
+`src/account/vault.js` keeps the device token (and the email, which only the ciphertext holds) in `~/.cheaper/account/session.enc`, mode 0600,
+as Electron `safeStorage` ciphertext, main process only. If safeStorage is missing, unavailable, throws, or on Linux selected the plain-text
+`basic_text` backend (or has not yet chosen a backend, `unknown`), the session is kept in MEMORY ONLY and `persisted()` is false, which makes the
+bridge say `persisted:false` so the dashboard prints its keychain notice; a plaintext file is never written, and a stale ciphertext file is removed
+when a memory-only session replaces it. A symlink where the file should be is never written through; writes go to a temp file then rename; a
+tampered, truncated or wrong-shape file reads as signed out and is deleted. The token is never returned through the bridge.
+
+Tests: `scripts/test-account-vault.js` (12 cases) with a fake safeStorage that does real AES-256-GCM, so "no token or email in the clear" is a
+statement about real ciphertext: the file is scanned for the token, the email (whole and local part), the account id, the device id and `chd_`
+in clear, base64 and hex, with a positive control; round trip through a fresh vault object; modes (POSIX only, skipped and logged on win32);
+six memory-only variants; stale-file removal; four corruption variants plus valid ciphertext of the wrong shape; refused wrong-shape save; idempotent
+clear; a failing rename; a symlink (POSIX only); no console and no `dash.token` in the module. What this does NOT prove: real `safeStorage` on macOS,
+Windows or Linux (unverified, manual check in the final section).
+
+## The controller and the seam in main.js (trio 4)
+
+`src/account/flow.js` is one browser sign-in, single-flight (errata C3): `start` binds the loopback listener, opens `<base>/authorize?...` (with
+`screen_hint` and the `platform` enum) in the system browser, and a second `start` while one is pending reuses the same listener and re-opens the
+browser at most once every 5 seconds; `cancel` closes the listener; the PKCE verifier lives in its closure only. `src/account/index.js` composes
+config, state, vault, client, flow and the welcome pages into what main.js uses: `beginWelcome(reason)`, `navigate`, `input`, `loadFailed`,
+`interrupt`, `windowClosed`, `bridge` (`act`, `sub`, `upgrade`), `trayItems`, `start`, `shutdown`, `accountView`.
+
+What changed in the shared files (kept small, every account reference null-safe, the guarded require between `ACCOUNT-BEGIN`/`ACCOUNT-END`):
+- `main.js`: `let accountView; let account = null;` and the guarded require; `showWindow(reason = 'silent')` (only `whenReady` can pass `'normal'`, through
+  `launchReason`, which `open-url`, `second-instance` and a cold-start argv link set to `'deeplink'`); every call site passes a reason and the two direct
+  references (`tray.on('click', ...)` and the menu item) are wrapped so Electron's first argument is never taken as one; the welcome branch at the seam
+  (the skip path is the unchanged `win.loadURL(SPLASH_HTML); loadDashboard();`, and `startGateway()` still runs before `showWindow()`);
+  `will-navigate` delegates `cheaper-welcome://` in one line; `before-input-event` and `did-fail-load` for the welcome; `trustedDataPages` gains the account
+  pages by exact string; the tray gains one passive row only when the layer is active; `account:act|sub|upgrade|welcome` IPC handlers with sender checks
+  (main window's own webContents, main frame, and a page under `http://localhost:<PORT>/` for the dashboard calls or the exact current welcome page for
+  `account:welcome`; anything else gets the inert answer); `isPaidTier()` is now a positive match (`accountView().paid === true`, default false, errata A2);
+  `gatewayGetJson` takes an optional timeout (sync will use a longer one). The existing `cheaper:token` and `open:external` handlers have NO sender check
+  (they were not touched): flagged as a follow-up in the final section.
+- `preload.js`: four bridge members between the markers: `account`, `subscription`, `upgrade`, `accountWelcome`.
+- `.github/workflows/release.yml`: an `npm test` step before any build (the workflow ran no tests before).
+- `scripts/check-deeplink.js`: the existing pins still match (the `will-navigate` pin has 400 characters of room and the new branch is one line); new checks
+  (39 in all): `showWindow` reason rule, null-safe delegation, account pages in `trustedDataPages`, every welcome page carries exactly one inline script
+  allowed by its hash (this replaces the earlier brief's "no `<script`" check: errata C1 requires the click relay). The `DEEP_LINK_TABS` pin is untouched.
+- `scripts/test-main-analytics.js`: the electron stub gained `safeStorage`, `session`, `Tray.setTitle`, `app.getPath`, `app.getVersion`; the "no account layer"
+  assertion became the seam table: 12 view shapes plus a throwing view are all locked, `{paid:true}` unlocks (positive control), and the real account views
+  (disabled, signed out, skipped, signed in) never carry a billing field and stay locked. With `src/account/` absent the file stubs nothing and the original
+  case (`accountView` undefined) runs, which the removal test relies on.
+
+How "Skip never dead-ends" is built (errata C1): the welcome is shown only after the first-run state was written and read back. Every choice has three
+independent routes (bridge call, form navigation to `cheaper-welcome://<choice>`, noscript links) and `main.js` handles Escape, and Enter when the page cannot
+act on it (after 350 ms it probes the page: nothing focused or no answer within 300 ms means skip; a focused button or the info summary is left to the page),
+with no page cooperation. Every one of these resolves the welcome as skipped and runs the same two calls: a rejected `loadURL` (ERR_ABORTED from a superseded
+navigation excepted), a main-frame `did-fail-load` (code -3 and sub-frames excepted), a deep link, a second instance, a tray click, the tray's Open Cheaper, an
+exception in the welcome code, a 20-minute watchdog. Closing the window records `closed`. `cheaper-welcome://` and `account:welcome` do nothing unless the
+welcome is the current page, from the main frame of the main window.
+
+Tests: `scripts/test-account-skip.js` (34 cases, real main.js under `scripts/lib/main-harness.js`, a real local gateway stand-in and the fake account service):
+dormant variants (empty base, CHEAPER_ACCOUNT=0, the `disabled` file, packaged build, hostile base) produce the two plain loads with the gateway started first
+and create nothing under `~/.cheaper/account`; first-launch, open-url-before-ready, cold-start link, NO_WELCOME, corrupt/wrong-version/unusable state;
+11 ways out of the welcome; sender, sub-frame, exact-page and dashboard-origin attacks; the bridge view equals the contract's `bridge_view`; the navigation
+allowlist (every account page allowed, an unlisted `data:` URL, lookalike hosts and `cheaper://` refused); the C2 static scan (with a positive control);
+the G2 host-allowlist spy (skip, restart, idle, quit: only the gateway port, no armed timer, no `openExternal`, no electron `net`) and a control that proves
+the spy can fail; G7 (account host blackholed, keychain unavailable, home unusable). `scripts/test-account-removal.js` (13 cases): a scratch copy without
+`src/account/`, the preload lines and the guarded require passes every pre-existing script, and so does a copy with only the folder deleted; the load calls,
+spawn-before-window order, `show` events, IPC handlers and tray menu are identical to the real tree (dormant) in 7 scenarios; the skip path ends in the same
+two calls; a copy with one unguarded reference throws (negative control); preload exposes exactly four extra members.
+
 ## Tests
 
 `node scripts/test-account-contract.js` (plain node, no Electron): pin, pin can fail, non-empty companion, no billing key, regexes and
