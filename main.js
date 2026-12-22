@@ -22,6 +22,8 @@ const features = require('./src/features');
 const { ensureDeps } = require('./src/gateway-deps');
 // Brand registry shipped inside the bundled CLI: where the CLI is, the registry, and the splash and error pages built from it.
 const brand = require('./src/brand');
+// The desktop-started gateway's log file (opened 0600, append).
+const gatewayLog = require('./src/gateway-log');
 
 const PORT = process.env.CHEAPER_PORT || '8787';
 let tray = null;
@@ -194,6 +196,7 @@ function notifyChanged() { if (win && !win.isDestroyed()) win.webContents.send('
 // touch it". Kept next to dash.token, in the same directory the gateway itself
 // already owns.
 const PID_FILE = path.join(os.homedir(), '.cheaper', 'desktop-gateway.pid');
+const GATEWAY_LOG = path.join(os.homedir(), '.cheaper', 'desktop-gateway.log');
 
 function writePidFile(pid) {
   try { fs.mkdirSync(path.dirname(PID_FILE), { recursive: true }); fs.writeFileSync(PID_FILE, String(pid)); }
@@ -295,8 +298,14 @@ function spawnGatewayProcess() {
     if (deps && deps.error) console.error('[cheaper] gateway dependencies: ' + deps.error); // not fatal: uvicorn reports what is missing
     if (starting !== pip) return; // superseded or cancelled by stopGateway()
     starting = null;
-    gateway = spawn(python, ['-m', 'uvicorn', '--app-dir', path.join(dir, 'app'),
-      'app:app', '--port', PORT], { stdio: 'ignore' });
+    // The gateway's output goes to ~/.cheaper/desktop-gateway.log (0600) instead of nowhere, so a
+    // failed start leaves a reason (readiness gap G38). `--no-access-log` is a SECURITY flag, not a
+    // tidiness one: uvicorn's access log prints the query string and the dashboard is opened as
+    // /dashboard?token=<secret>, exactly as cheaper-app/cli/src/gateway.js documents for its own start.
+    const gwLog = gatewayLog.stdioFor(GATEWAY_LOG);
+    gateway = spawn(python, ['-m', 'uvicorn', '--no-access-log', '--app-dir', path.join(dir, 'app'),
+      'app:app', '--port', PORT], { stdio: gwLog.stdio });
+    gwLog.release();
     writePidFile(gateway.pid);
     // A missing python (ENOENT) emits an async 'error'; without this listener Node
     // would rethrow it as an uncaughtException and crash the whole app.
