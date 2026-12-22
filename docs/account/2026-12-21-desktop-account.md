@@ -54,6 +54,34 @@ EROFS/ENOSPC/EACCES writes with no temp file left, a plain file where the direct
 directory (skipped on win32 and as root), modes 0600/0700 (POSIX only, skipped on win32), atomic rename, no email or token in the file,
 a corrupt file is never mutated, base resolution (packaged ignores the override, 20 hostile overrides are empty, 5 accepted shapes).
 
+## The first-run screens (trio 2b)
+
+`src/account/welcome.js` generates three `data:` pages: A (Skip for now, Create account, Log in), B (waiting: Skip for now, Reopen browser,
+Cancel) and C (error: Skip for now, Retry), a finite set (`buildPages({host})`: welcome, waiting, 8 error kinds), so `main.js` can put every
+exact string in `trustedDataPages`. Design points:
+
+- **Skip never dead-ends (errata C1).** Each choice is a real `<button>` with three independent routes: (1) a one-line inline script calls the
+  preload bridge `accountWelcome(choice)`; (2) the same button carries `formaction="cheaper-welcome://<choice>"`, so with no script (or no
+  bridge) a click is a form submission that `main.js` sees as a main-frame navigation, and a `<noscript>` block lists the same actions as
+  links; (3) `main.js` itself handles Enter and Escape in `before-input-event` plus the watchdog, with no page cooperation (index.js, below).
+- **CSP.** `default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-<hash of the one script>'; form-action cheaper-welcome:`. The
+  page has no network access of its own. The test recomputes the hash from the emitted script bytes.
+- **Layout.** Three equal buttons (one `.btn` rule, flex 1 1 0, 42 px; only `order` differs per button), Skip first in the DOM and the only
+  `autofocus`, visually last. Keyboard order is Skip, Create, Log in.
+- **Consistency.** Splash and error tokens (bg, text, accent, card) with a light variant under `prefers-color-scheme`; the border and muted
+  colours were chosen so every text pair is at least 4.5:1 and borders and the focus ring at least 3:1 per theme (computed from the CSS by the
+  test, no opacity or alpha anywhere, no motion, so reduced motion is trivially respected).
+- **Copy.** Design 7.4 and 13.3 verbatim, including "free" and "paid features", which design-final states as final copy. The banned list is
+  price, plan names, discount, subscription and upgrade wording; `paid` and `free` are not on it. Flagged in the report in case the owner
+  prefers to drop them.
+- **Escaping (C6).** Every interpolated string goes through `esc()`; the only dynamic text is the base host on screen B, and a hostile host is
+  tested. `errorPageHtml` in main.js is not extended with account text.
+
+Tests: `scripts/test-account-welcome.js` (16 cases): finite page set, exactly one script allowed by hash (hash recomputed; can fail), button
+order and focus, equal sizing, B and C keep Skip, noscript links only, the click relay run in a `vm` with and without the bridge, contrast per
+theme (7 pairs x 2 themes) with a failing control, no opacity or motion, CSS-only info panel, no price or plan wording and no password field,
+hostile host escaped, and only screen B depends on the host.
+
 ## Tests
 
 `node scripts/test-account-contract.js` (plain node, no Electron): pin, pin can fail, non-empty companion, no billing key, regexes and
