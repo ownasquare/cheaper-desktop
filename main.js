@@ -20,6 +20,8 @@ const analytics = require('./src/analytics');
 const features = require('./src/features');
 // Python dependency preparation for the gateway: probe first, plain pip second, the PEP 668 override last.
 const { ensureDeps } = require('./src/gateway-deps');
+// Brand registry shipped inside the bundled CLI: where the CLI is, the registry, and the splash and error pages built from it.
+const brand = require('./src/brand');
 
 const PORT = process.env.CHEAPER_PORT || '8787';
 let tray = null;
@@ -135,13 +137,10 @@ function fixPath() {
 
 // Resolve the bundled CLI. Packaged: <resources>/cli (electron-builder copies the
 // installed `cheaper` package there). Dev: the installed node_modules/cheaper.
-function cliDir() {
-  const packaged = path.join(process.resourcesPath || '', 'cli');
-  if (fs.existsSync(path.join(packaged, 'bin', 'cheaper.js'))) return packaged;
-  try { return path.dirname(require.resolve('cheaper/package.json')); }
-  catch { return path.join(__dirname, 'node_modules', 'cheaper'); }
-}
-const CLI = cliDir();
+// The lookup lives in src/brand.js (the registry is read from the same folder) and has no environment override.
+const CLI = brand.cliDir({ resourcesPath: process.resourcesPath, root: __dirname });
+// The brand registry inside it, read once (null if unreadable; the generated pages then fall back to their old text).
+const BRAND = brand.load(CLI);
 
 function gatewayDir() {
   const packaged = path.join(CLI, 'assets', 'gateway');
@@ -387,22 +386,13 @@ function loadURLWithToken(webContents, url) {
 
 // --- window ----------------------------------------------------------------
 
-const SPLASH_HTML = `data:text/html,${encodeURIComponent(`<!doctype html><html><head><meta charset="utf-8">
-<style>html,body{margin:0;height:100%;background:#0b0b0d;color:#ececf0;
-font:14px -apple-system,Segoe UI,Roboto,sans-serif;display:flex;align-items:center;justify-content:center}
-.dot{width:8px;height:8px;border-radius:50%;background:#ff8a34;display:inline-block;margin-right:8px;
-animation:pulse 1.2s ease-in-out infinite}@keyframes pulse{0%,100%{opacity:.3}50%{opacity:1}}</style>
-</head><body><div><span class="dot"></span>Starting Cheaper…</div></body></html>`)}`;
+// Both pages come from the brand registry (wordmark, name, accent per theme, themed by prefers-color-scheme) through
+// src/brand.js, and fall back to the text the app has always shown if the registry cannot be read. The splash is built ONCE,
+// here, so it stays the module constant the exact-string Set below matches. No brand colour is written in this file.
+const SPLASH_HTML = brand.splashUrl(BRAND);
 
 function errorPageHtml(msg) {
-  return `data:text/html,${encodeURIComponent(`<!doctype html><html><head><meta charset="utf-8">
-<style>html,body{margin:0;height:100%;background:#0b0b0d;color:#ececf0;
-font:14px -apple-system,Segoe UI,Roboto,sans-serif;display:flex;align-items:center;justify-content:center}
-.card{text-align:center;max-width:320px}.mut{color:#8a8a94;font-size:12px;margin-top:6px}
-button{margin-top:14px;border:1px solid #26262c;background:#1c1c22;color:#ececf0;border-radius:9px;
-padding:9px 14px;font-size:13px;font-weight:600;cursor:pointer}
-</style></head><body><div class="card"><div>Cheaper couldn't reach the gateway</div>
-<div class="mut">${msg}</div><button onclick="location.href='cheaper-retry://retry'">Retry</button></div></body></html>`)}`;
+  return brand.errorUrl(BRAND, msg);
 }
 
 // Load the dashboard once the gateway answers healthy; fall back to an inline
