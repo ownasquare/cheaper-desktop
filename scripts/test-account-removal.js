@@ -96,7 +96,11 @@ function makeCopy(name, { removeBlocks, keepAccount }) {
       if (!opts.welcome) assert.ok(await h.waitFor(() => h.rec.loads.some((l) => l.kind === 'wc')), scenarioName + ': dashboard reached');
       if (after) await after(h);
       await h.settle();
-      return { fp: fingerprint(h), loads: h.rec.loads, ipcKeys: Object.keys(h.rec.ipc).sort(), menu: h.menu().map((m) => m.label || m.type), h: null };
+      // The tree's own path is not behaviour: a spawn of a script that lives in the tree (the peek scan child,
+      // src/peek-refresh-child.js) names a different absolute path in each copy, so it is masked before the
+      // copies are compared. JSON escapes backslashes, hence the escaped form.
+      const treePath = JSON.stringify(root).slice(1, -1);
+      return { fp: fingerprint(h).split(treePath).join('<TREE>'), loads: h.rec.loads, ipcKeys: Object.keys(h.rec.ipc).sort(), menu: h.menu().map((m) => m.label || m.type), h: null };
     } finally { h.cleanup(); }
   }
   const scenarios = {

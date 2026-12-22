@@ -86,3 +86,64 @@ longer serialises the report itself.
 
 **Not verified.** The Electron app was not launched. A CLI build older than this change keeps writing its own
 copy (with snippets) when `cheaper launch` runs it; the maintenance pass of a current CLI strips that file.
+
+## G25: a gateway this app did not start is used, not raced
+
+**What changed.** New `src/gateway-external.js` (`createExternalGateway`). When the gateway the app spawned
+exits, `main.js` now calls `externalGw.claim()`: a `/healthz` probe with the app's own identity check
+(`isOurGateway`, not "something answered"). If a Cheaper gateway is already on the port (the CLI's login item,
+or a hand-run `cheaper gateway start`), it is remembered and watched every 10 s; `isGatewayUp()` counts it, the
+tray reads `Gateway: running (started outside this app)` and its Stop item is disabled, and `stopGateway()`
+returns without signalling anything (the app never stops a process it did not start; the login item would only
+restart it). When the watched gateway misses two probes in a row the app starts its own. One slow answer does
+not count as a loss.
+
+**Why.** Observed in `main.js` at `b9f7e9d`: the app adopted only a process named in its own
+`desktop-gateway.pid`. With the CLI's gateway already bound to 8787 it spawned a second uvicorn that died on
+"address already in use", `gateway` went back to `null` and the tray read "stopped" beside a healthy gateway
+(readiness gap G25, inferred by the audit and not run; this change was proven with fakes, not a real port race).
+
+**Decision, and what is left.** The spawn stays first and the claim comes after the exit, because the account
+layer pins "the gateway starts before the window" (`test-account-skip.js`, G3 and G1): a first attempt that
+probed before spawning delayed the spawn behind the window and turned those two tests red, which is why this is
+shaped as it is. The price is one short-lived uvicorn per launch that loses the port race; this change makes it
+harmless, it does not make it vanish. Still open under G25: the two supervisors run different builds (the
+app's bundled gateway versus `~/.cheaper/gateway`) and whichever binds first decides which code serves; there
+is still no shared pid record, and no login item for the desktop.
+
+**Tests.** `scripts/test-gateway-external.js` (new, in `npm test`): claim, no claim (nothing there, or a
+probe that throws), overlapping claims share one probe, one missed probe is not a loss and two are (`onLost`
+fires once and the watcher stops), `release` is silent, a probe that finishes after `release` changes nothing,
+the timer is `unref`'d; and `main.js` wiring: `startGateway` still spawns synchronously and stands down for a
+claimed gateway, the exit handler claims, `stopGateway` leaves a claimed one alone, the tray says so.
+
+## G36: the peek scan runs in its own process
+
+**What changed.** `refreshPeek` (start-up and every 180 s) no longer scans on the Electron main thread. New
+`src/peek-refresh.js` (`createPeekRefresher`) starts `src/peek-refresh-child.js` with `ELECTRON_RUN_AS_NODE`,
+the way `runCli` already runs the bundled CLI; the child runs `scan({})` and writes `peek.json` itself through
+`peek-disk.js`, so no report crosses a pipe and the main thread only reads an exit code. One scan at a time (a
+tick that finds one running is skipped), a 5 minute deadline that kills the child without scanning inline, low
+priority, and a fallback: exit 1 or 3, a spawn error or a throwing spawn mean the child cannot run, so the app
+falls back to the old in-process scan (`refreshPeekInProcess`) once and stays on it. Exit 2 (the scan itself
+failed) is retried at the next tick.
+
+**Why.** Observed: `scan({})` has no time bound and reads up to 300 files per harness; run synchronously on the
+main thread it stalls the tray, the IPC handlers and the gateway health poll for as long as it takes. Not
+measured: how long it takes on a large corpus, so the size of the stall is unknown.
+
+**Affects.** `test-account-removal.js` now masks the tree's own absolute path in its fingerprint: the peek child
+is a spawn of a script inside the tree, and the removal test compares three copies of the tree whose paths
+differ; without the mask the comparison reads a path as behaviour. The on-demand `peek:scan` IPC (the Peek tab)
+still scans in the app, because the window waits for its answer.
+
+**Tests.** `scripts/test-peek-refresh.js` (new, in `npm test`): the spawn arguments and environment, no overlap,
+exit 2 retried, the deadline kills and does not fall back, every "cannot run" outcome falls back once and then
+stays, an external signal does not, one outcome per child; the real child script under plain node writes the
+report with no prompt word in it at 0600, exits 2 when the scan throws and 3 when the engine cannot be loaded;
+`main.js` hands the scan to the child.
+
+**Not verified.** Anything under Electron: the child was run under plain node, so `ELECTRON_RUN_AS_NODE` and
+reading `src/peek-refresh-child.js` from inside `app.asar` in a packaged build were not exercised; the fallback
+exists for exactly that, and a packaged build is the check. The 300-file cap that silently truncates totals for
+heavy users is a separate finding and is not changed.

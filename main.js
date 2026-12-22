@@ -25,6 +25,10 @@ const brand = require('./src/brand');
 // The desktop-started gateway's log file (opened 0600, append).
 const gatewayLog = require('./src/gateway-log');
 const peekDisk = require('./src/peek-disk');
+// A Cheaper gateway this app did not start (the CLI's login item) is adopted, not raced (readiness gap G25).
+const { createExternalGateway } = require('./src/gateway-external');
+// The peek scan runs in its own process, one at a time, with a deadline (readiness gap G36).
+const { createPeekRefresher } = require('./src/peek-refresh');
 
 const PORT = process.env.CHEAPER_PORT || '8787';
 let tray = null;
@@ -218,7 +222,16 @@ function readPidFile() {
 // signal, which is exactly "is this still alive" without side effects.
 function isPidAlive(pid) { try { process.kill(pid, 0); return true; } catch { return false; } }
 
-function isGatewayUp() { return !!gateway || !!adoptedPid; }
+// A Cheaper gateway answering on PORT that this app did NOT start: the CLI's login item, or a hand-run
+// `cheaper gateway start`. It is used as it is and never signalled; when it has gone for two probes in a
+// row the app starts its own (readiness gap G25). `startGateway` is a hoisted declaration below.
+const externalGw = createExternalGateway({
+  probe: () => probeOwnGateway(2000),
+  onChange: () => notifyChanged(),
+  onLost: () => startGateway(),
+});
+
+function isGatewayUp() { return !!gateway || !!adoptedPid || externalGw.isUp(); }
 
 // Poll the adopted (not-our-child) process for as long as it's adopted, so a
 // gateway that dies on its own (killed externally, crashes) is noticed instead
@@ -268,7 +281,7 @@ function probeOwnGateway(timeoutMs = 2000) {
 let starting = null; // the pip child while preparing (so a first-run download can't freeze the UI)
 let adopting = null;  // in-flight orphan-adoption probe, so overlapping calls don't double-spawn
 function startGateway() {
-  if (gateway || starting || adoptedPid || adopting) return;
+  if (gateway || starting || adoptedPid || adopting || externalGw.isUp()) return;
   const priorPid = readPidFile();
   if (priorPid && isPidAlive(priorPid)) {
     // A PID file survives our own crash; the process it names might still be
@@ -315,12 +328,22 @@ function spawnGatewayProcess() {
     // A missing python (ENOENT) emits an async 'error'; without this listener Node
     // would rethrow it as an uncaughtException and crash the whole app.
     gateway.on('error', () => { gateway = null; clearPidFile(); notifyChanged(); });
-    gateway.on('exit', () => { gateway = null; clearPidFile(); notifyChanged(); });
+    gateway.on('exit', () => {
+      gateway = null; clearPidFile(); notifyChanged();
+      // The usual reason a gateway this app just started exits at once is that the CLI's login item (or a
+      // hand-run `cheaper gateway start`) already holds PORT. If a Cheaper gateway answers there, it is in
+      // use and the tray says so, instead of "stopped" beside a healthy gateway (readiness gap G25). The
+      // spawn stays first on purpose: the account layer pins "the gateway starts before the window".
+      externalGw.claim().catch(() => {});
+    });
     notifyChanged();
   });
   notifyChanged();
 }
 function stopGateway() {
+  // A gateway this app did not start is not this app's to stop: the CLI's login item would only restart it,
+  // and other tools are using it. (The tray disables its Stop item for the same reason.)
+  if (externalGw.isUp() && !gateway && !adoptedPid && !starting) return;
   if (starting) { try { starting.kill(); } catch { /* already gone */ } starting = null; }
   if (gateway) { gateway.kill(); gateway = null; }
   else if (adoptedPid) {
@@ -547,16 +570,17 @@ function updateMenuItem() {
 function refreshMenu() {
   if (!tray) return;
   const up = isGatewayUp();
+  const ext = externalGw.isUp();
   const updateItem = updateMenuItem();
   const accountItems = account ? account.trayItems() : []; // [] unless the account layer is active
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: up ? 'Gateway: running' : 'Gateway: stopped', enabled: false },
+    { label: up ? (ext ? 'Gateway: running (started outside this app)' : 'Gateway: running') : 'Gateway: stopped', enabled: false },
     { type: 'separator' },
     { label: 'Open Cheaper…', click: () => showWindow('user') },
     { label: 'Install everything', click: () => doInstall() },
     { label: 'Uninstall everything…', click: () => doUninstall() },
     { type: 'separator' },
-    { label: up ? 'Stop gateway' : 'Start gateway', click: () => (up ? stopGateway() : startGateway()) },
+    { label: up ? 'Stop gateway' : 'Start gateway', enabled: !ext, click: () => (up ? stopGateway() : startGateway()) },
     // shell.openExternal hands the URL (unavoidably including the token — see
     // dashUrl()'s `forExternal` note) to the OS browser, which cannot receive a
     // custom header, so this is the one navigation that still puts the token in
@@ -788,11 +812,18 @@ if (account) {
 
 // Refresh ~/.cheaper/peek.json so the gateway-served /dashboard (which fetches
 // /peek server-side) has current savings data. The remotely-loaded dashboard
-// page can't reach the preload bridge's peek:scan IPC, so the MAIN process
-// runs the same in-process scan the IPC handler above uses (same CLI-path
-// resolution: path.join(CLI, 'src', 'peek'), where CLI = cliDir()) and writes
-// the result to disk for the gateway to read.
+// page can't reach the preload bridge's peek:scan IPC, so the app runs the
+// same scan the IPC handler above uses (same CLI-path resolution:
+// path.join(CLI, 'src', 'peek'), where CLI = cliDir()) and writes the result
+// to disk for the gateway to read. The scan itself runs in a child process
+// (src/peek-refresh.js): it reads up to 300 transcripts per harness, and done on
+// this thread every 180 s it stalled the tray, the IPC and the gateway health
+// poll (readiness gap G36). refreshPeekInProcess is the old behaviour, kept as
+// the fallback for a machine where the child cannot run.
 function refreshPeek() {
+  try { peekRefresher.run(); } catch { /* never let a peek failure crash or interrupt the app */ }
+}
+function refreshPeekInProcess() {
   try {
     const dir = path.join(CLI, 'src', 'peek');
     delete require.cache[require.resolve(path.join(dir, 'scan.js'))];
@@ -805,6 +836,16 @@ function refreshPeek() {
     peekDisk.writeReport(path.join(outDir, 'peek.json'), report);
   } catch { /* never let a peek failure crash or interrupt the app */ }
 }
+const peekRefresher = createPeekRefresher({
+  spawnFn: spawn,
+  execPath: process.execPath,
+  childScript: path.join(__dirname, 'src', 'peek-refresh-child.js'),
+  cliDir: CLI,
+  outFile: path.join(os.homedir(), '.cheaper', 'peek.json'),
+  inProcess: refreshPeekInProcess,
+  setPriorityFn: (pid, n) => os.setPriority(pid, n),
+  log: (m) => console.error('[cheaper] ' + m),
+});
 
 app.whenReady().then(() => {
   fixPath();
