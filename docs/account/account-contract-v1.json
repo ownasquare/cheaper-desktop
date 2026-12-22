@@ -1,0 +1,683 @@
+{
+  "contract": "cheaper-account",
+  "version": 1,
+  "owner": "cheaper-web (alignment board rule 3). cheaper-desktop and cheaper-app only consume it.",
+  "notes": [
+    "This file is the machine-readable seam. The Worker, the desktop app and the CLI each test against it.",
+    "Consumers vendor a byte-identical copy and pin its sha256 in a test (the drift test); change this file here first.",
+    "NO billing field exists here: no plan, no entitlements, no tier, no price. Absent means free. They are added only after cheaper-web ratifies billing (board Gate 1).",
+    "Clients require only the fields they use and ignore extra fields. The Worker is the strict side: its tests assert exact key sets."
+  ],
+  "production_base": "https://account.cheaper.app",
+  "clients": [
+    "cheaper-desktop",
+    "cheaper-cli"
+  ],
+  "constants": {
+    "loopback_redirect_regex": "^http://127\\.0\\.0\\.1:([1-9][0-9]{3,4})/callback$",
+    "loopback_port_min": 1024,
+    "loopback_port_max": 65535,
+    "state_regex": "^[A-Za-z0-9_-]{16,128}$",
+    "code_regex": "^[A-Za-z0-9_-]{43}$",
+    "code_verifier_regex": "^[A-Za-z0-9._~-]{43,128}$",
+    "code_challenge_regex": "^[A-Za-z0-9_-]{43}$",
+    "device_token_regex": "^chd_[A-Za-z0-9_-]{43}$",
+    "code_ttl_seconds": 60,
+    "device_expires_in_seconds": 2592000,
+    "device_absolute_days": 180,
+    "max_devices_per_account": 10,
+    "native_body_limit_bytes": 8192,
+    "history_body_limit_bytes": 262144,
+    "history_max_days": 100,
+    "history_min_day": "2020-01-01",
+    "history_max_future_days": 1,
+    "password_min": 12,
+    "password_max": 256,
+    "pbkdf2_iterations": 100000,
+    "device_id_regex": "^dev_[A-Za-z0-9_-]{8,64}$"
+  },
+  "error_envelope": {
+    "success_has": [
+      "ok"
+    ],
+    "error_shape": {
+      "ok": false,
+      "error": {
+        "code": "<slug>",
+        "message": "<fixed sentence>"
+      }
+    },
+    "rate_limited_extra": "retry_after (integer seconds), also sent as the Retry-After header",
+    "never_echoes": [
+      "input",
+      "provider detail",
+      "stack",
+      "storage detail"
+    ]
+  },
+  "errors": {
+    "bad_request": {
+      "status": 400,
+      "message": "The request was not valid."
+    },
+    "invalid_email": {
+      "status": 400,
+      "message": "Enter a valid email address."
+    },
+    "weak_password": {
+      "status": 400,
+      "message": "Choose a longer password."
+    },
+    "email_taken": {
+      "status": 409,
+      "message": "An account with this email already exists. Log in or reset your password."
+    },
+    "invalid_credentials": {
+      "status": 401,
+      "message": "The email or password is not right."
+    },
+    "unauthorized": {
+      "status": 401,
+      "message": "Sign in to continue."
+    },
+    "forbidden_origin": {
+      "status": 403,
+      "message": "This request is not allowed from here."
+    },
+    "forbidden_scope": {
+      "status": 403,
+      "message": "This action needs you to sign in on the web."
+    },
+    "email_unverified": {
+      "status": 403,
+      "message": "Confirm your email address first."
+    },
+    "turnstile_required": {
+      "status": 403,
+      "message": "Complete the check and try again."
+    },
+    "not_found": {
+      "status": 404,
+      "message": "Not found."
+    },
+    "method_not_allowed": {
+      "status": 405,
+      "message": "Method not allowed."
+    },
+    "payload_too_large": {
+      "status": 413,
+      "message": "The request is too large."
+    },
+    "unsupported_media_type": {
+      "status": 415,
+      "message": "Send JSON."
+    },
+    "invalid_grant": {
+      "status": 400,
+      "message": "The sign-in request expired. Start again."
+    },
+    "invalid_client": {
+      "status": 400,
+      "message": "This app is not recognised."
+    },
+    "invalid_redirect": {
+      "status": 400,
+      "message": "The return address is not allowed."
+    },
+    "invalid_token": {
+      "status": 400,
+      "message": "This link has expired or was already used."
+    },
+    "schema_rejected": {
+      "status": 422,
+      "message": "This data was not accepted."
+    },
+    "rate_limited": {
+      "status": 429,
+      "message": "Too many attempts. Try again later."
+    },
+    "mail_unavailable": {
+      "status": 503,
+      "message": "Email is not available right now."
+    },
+    "unavailable": {
+      "status": 503,
+      "message": "The account service is not available."
+    }
+  },
+  "native": {
+    "base_path": "/api/v1",
+    "rules": [
+      "JSON only. No cookies are read or set. No CORS headers are ever sent.",
+      "A request that carries an Origin header is refused with forbidden_origin; a request with no Origin is accepted.",
+      "Bearer routes take Authorization: Bearer chd_<token>. A device token gets forbidden_scope on password change, delete, add device and authorize.",
+      "Query strings never carry a token, code, verifier or password."
+    ],
+    "routes": [
+      {
+        "id": "token",
+        "method": "POST",
+        "path": "/api/v1/token",
+        "auth": "pkce",
+        "request_keys": [
+          "grant_type",
+          "code",
+          "code_verifier",
+          "client_id",
+          "redirect_uri",
+          "device"
+        ],
+        "request_optional_keys": [
+          "device"
+        ],
+        "device_keys": [
+          "id",
+          "platform"
+        ],
+        "platform_values": [
+          "darwin",
+          "win32",
+          "linux",
+          "other"
+        ],
+        "response_keys": [
+          "ok",
+          "token_type",
+          "access_token",
+          "expires_in",
+          "account",
+          "device"
+        ],
+        "account_keys": [
+          "id",
+          "email",
+          "email_verified",
+          "created_at"
+        ],
+        "device_response_keys": [
+          "id",
+          "label",
+          "client"
+        ],
+        "errors": [
+          "invalid_grant",
+          "invalid_client",
+          "invalid_redirect",
+          "bad_request",
+          "payload_too_large",
+          "unsupported_media_type",
+          "forbidden_origin",
+          "rate_limited",
+          "unavailable"
+        ],
+        "device_note": "Both optional. id is the non-secret server-minted device id the app stored; the server re-uses it when it belongs to the same account, else mints one. The label is built by the server; the client never sends a label or a hostname."
+      },
+      {
+        "id": "me",
+        "method": "GET",
+        "path": "/api/v1/me",
+        "auth": "bearer",
+        "response_keys": [
+          "ok",
+          "account",
+          "device"
+        ],
+        "account_keys": [
+          "id",
+          "email",
+          "email_verified",
+          "created_at"
+        ],
+        "device_response_keys": [
+          "id",
+          "label",
+          "client",
+          "last_seen_at"
+        ],
+        "errors": [
+          "unauthorized",
+          "forbidden_origin",
+          "unavailable"
+        ]
+      },
+      {
+        "id": "revoke",
+        "method": "POST",
+        "path": "/api/v1/revoke",
+        "auth": "bearer",
+        "response_keys": [
+          "ok"
+        ],
+        "errors": [
+          "unauthorized",
+          "forbidden_origin",
+          "unavailable"
+        ],
+        "note": "Idempotent. Clients treat unauthorized as success."
+      },
+      {
+        "id": "history_put",
+        "method": "PUT",
+        "path": "/api/v1/history/days",
+        "auth": "bearer",
+        "requires_verified_email": true,
+        "response_keys": [
+          "ok",
+          "accepted",
+          "rejected"
+        ],
+        "rejected_keys": [
+          "day",
+          "code"
+        ],
+        "errors": [
+          "unauthorized",
+          "email_unverified",
+          "schema_rejected",
+          "payload_too_large",
+          "unsupported_media_type",
+          "forbidden_origin",
+          "rate_limited",
+          "unavailable"
+        ]
+      },
+      {
+        "id": "history_get",
+        "method": "GET",
+        "path": "/api/v1/history",
+        "auth": "bearer",
+        "query_keys": [
+          "from",
+          "to"
+        ],
+        "response_keys": [
+          "ok",
+          "days"
+        ],
+        "day_keys": [
+          "day",
+          "basis",
+          "calls",
+          "tokens",
+          "unpriced_calls"
+        ],
+        "note": "Summed across devices per basis, never across bases. Sorted by day then basis.",
+        "errors": [
+          "unauthorized",
+          "bad_request",
+          "forbidden_origin",
+          "unavailable"
+        ]
+      },
+      {
+        "id": "history_delete",
+        "method": "DELETE",
+        "path": "/api/v1/history",
+        "auth": "bearer",
+        "response_keys": [
+          "ok"
+        ],
+        "errors": [
+          "unauthorized",
+          "forbidden_origin",
+          "unavailable"
+        ]
+      },
+      {
+        "id": "health",
+        "method": "GET",
+        "path": "/api/v1/health",
+        "auth": "none",
+        "response_keys": [
+          "ok",
+          "name",
+          "commit",
+          "environment"
+        ],
+        "note": "Touches no database."
+      }
+    ]
+  },
+  "browser": {
+    "origin_rule": "POST: Origin must equal PUBLIC_BASE_URL (missing or null refused) and Sec-Fetch-Site, when present, must be same-origin. GET has no side effects.",
+    "cookie": "__Host-cheaper_session; Path=/; Secure; HttpOnly; SameSite=Lax; no Domain",
+    "routes": [
+      {
+        "method": "GET",
+        "path": "/"
+      },
+      {
+        "method": "GET",
+        "path": "/signup"
+      },
+      {
+        "method": "POST",
+        "path": "/signup"
+      },
+      {
+        "method": "GET",
+        "path": "/login"
+      },
+      {
+        "method": "POST",
+        "path": "/login"
+      },
+      {
+        "method": "POST",
+        "path": "/logout"
+      },
+      {
+        "method": "GET",
+        "path": "/authorize"
+      },
+      {
+        "method": "POST",
+        "path": "/authorize"
+      },
+      {
+        "method": "GET",
+        "path": "/account"
+      },
+      {
+        "method": "POST",
+        "path": "/account/devices/revoke"
+      },
+      {
+        "method": "POST",
+        "path": "/account/sessions/revoke-all"
+      },
+      {
+        "method": "POST",
+        "path": "/account/history/delete"
+      },
+      {
+        "method": "POST",
+        "path": "/account/delete"
+      },
+      {
+        "method": "GET",
+        "path": "/forgot"
+      },
+      {
+        "method": "POST",
+        "path": "/forgot"
+      },
+      {
+        "method": "GET",
+        "path": "/reset"
+      },
+      {
+        "method": "POST",
+        "path": "/reset"
+      },
+      {
+        "method": "GET",
+        "path": "/verify"
+      },
+      {
+        "method": "POST",
+        "path": "/verify"
+      },
+      {
+        "method": "POST",
+        "path": "/verify/resend"
+      },
+      {
+        "method": "GET",
+        "path": "/static/account.css"
+      },
+      {
+        "method": "GET",
+        "path": "/static/token.js"
+      }
+    ],
+    "authorize_query_keys": [
+      "response_type",
+      "client_id",
+      "redirect_uri",
+      "state",
+      "code_challenge",
+      "code_challenge_method",
+      "screen_hint",
+      "platform"
+    ],
+    "screen_hint_values": [
+      "signup",
+      "login"
+    ],
+    "callback_success_keys": [
+      "code",
+      "state"
+    ],
+    "callback_denied_keys": [
+      "error",
+      "state"
+    ],
+    "callback_denied_error": "access_denied",
+    "authorize_optional_keys": [
+      "screen_hint",
+      "platform"
+    ],
+    "platform_values": [
+      "darwin",
+      "win32",
+      "linux",
+      "other"
+    ]
+  },
+  "history": {
+    "payload_keys": [
+      "schema",
+      "client",
+      "catalog",
+      "days"
+    ],
+    "payload_schema_version": 1,
+    "client_keys": [
+      "kind",
+      "version"
+    ],
+    "client_kind_values": [
+      "desktop",
+      "cli"
+    ],
+    "catalog_keys": [
+      "digest",
+      "as_of"
+    ],
+    "day_keys": [
+      "day",
+      "scope",
+      "basis",
+      "calls",
+      "tokens",
+      "unpriced_calls",
+      "scope_key"
+    ],
+    "scope_values_v1": [
+      "all"
+    ],
+    "scope_key_v1": "",
+    "basis_values": [
+      "measured",
+      "estimated"
+    ],
+    "counts_only": true,
+    "forbidden_key_fragments": [
+      "text",
+      "prompt",
+      "response",
+      "path",
+      "file",
+      "cwd",
+      "dir",
+      "snippet",
+      "session",
+      "sess",
+      "request",
+      "message",
+      "event",
+      "reason",
+      "source",
+      "detail",
+      "install",
+      "secret",
+      "usd",
+      "dollar",
+      "saved",
+      "spent",
+      "baseline",
+      "cost",
+      "tz",
+      "timezone",
+      "host"
+    ],
+    "note": "Counts and tokens only. No money, no timestamps below a calendar day, no timezone, no identifiers. The server rejects, never strips, anything outside day_keys."
+  },
+  "examples": {
+    "token_request": {
+      "grant_type": "authorization_code",
+      "code": "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0U1v",
+      "code_verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+      "client_id": "cheaper-desktop",
+      "redirect_uri": "http://127.0.0.1:53124/callback",
+      "device": {
+        "id": "dev_Z9x8C7v6B5n4M3a2",
+        "platform": "darwin"
+      }
+    },
+    "token_response": {
+      "ok": true,
+      "token_type": "Bearer",
+      "access_token": "chd_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0U1v",
+      "expires_in": 2592000,
+      "account": {
+        "id": "acc_Q1w2E3r4T5y6U7i8",
+        "email": "a@example.com",
+        "email_verified": false,
+        "created_at": "2026-12-21T00:00:00Z"
+      },
+      "device": {
+        "id": "dev_Z9x8C7v6B5n4M3a2",
+        "label": "Cheaper Desktop on macOS",
+        "client": "cheaper-desktop"
+      }
+    },
+    "me_response": {
+      "ok": true,
+      "account": {
+        "id": "acc_Q1w2E3r4T5y6U7i8",
+        "email": "a@example.com",
+        "email_verified": false,
+        "created_at": "2026-12-21T00:00:00Z"
+      },
+      "device": {
+        "id": "dev_Z9x8C7v6B5n4M3a2",
+        "label": "Cheaper Desktop on macOS",
+        "client": "cheaper-desktop",
+        "last_seen_at": "2026-12-21T00:00:00Z"
+      }
+    },
+    "revoke_response": {
+      "ok": true
+    },
+    "error_response": {
+      "ok": false,
+      "error": {
+        "code": "unauthorized",
+        "message": "Sign in to continue."
+      }
+    },
+    "rate_limited_response": {
+      "ok": false,
+      "error": {
+        "code": "rate_limited",
+        "message": "Too many attempts. Try again later."
+      },
+      "retry_after": 30
+    },
+    "health_response": {
+      "ok": true,
+      "name": "cheaper-account",
+      "commit": "0000000",
+      "environment": "production"
+    },
+    "history_put_request": {
+      "schema": 1,
+      "client": {
+        "kind": "desktop",
+        "version": "0.4.1"
+      },
+      "catalog": {
+        "digest": "sha256-of-the-price-catalog",
+        "as_of": "2026-12-01"
+      },
+      "days": [
+        {
+          "day": "2026-12-20",
+          "scope": "all",
+          "scope_key": "",
+          "basis": "measured",
+          "calls": 12,
+          "tokens": 45678,
+          "unpriced_calls": 0
+        },
+        {
+          "day": "2026-12-20",
+          "scope": "all",
+          "scope_key": "",
+          "basis": "estimated",
+          "calls": 3,
+          "tokens": 9000,
+          "unpriced_calls": 1
+        }
+      ]
+    },
+    "history_put_response": {
+      "ok": true,
+      "accepted": 2,
+      "rejected": []
+    },
+    "history_get_response": {
+      "ok": true,
+      "days": [
+        {
+          "day": "2026-12-20",
+          "basis": "estimated",
+          "calls": 3,
+          "tokens": 9000,
+          "unpriced_calls": 1
+        },
+        {
+          "day": "2026-12-20",
+          "basis": "measured",
+          "calls": 12,
+          "tokens": 45678,
+          "unpriced_calls": 0
+        }
+      ]
+    },
+    "history_delete_response": {
+      "ok": true
+    }
+  },
+  "bridge_view": {
+    "note": "UI-only view the desktop main process gives the dashboard (window.cheaper.account()). It is not an HTTP API and carries no billing field. upgradeAvailable is absent or false in this build; the dashboard shows Plan, Upgrade, Manage plan, price copy and the fee card only when it is exactly true.",
+    "keys": [
+      "enabled",
+      "signedIn",
+      "email",
+      "persisted",
+      "signInPending",
+      "upgradeAvailable"
+    ],
+    "never_present": [
+      "tier",
+      "plan",
+      "entitlements",
+      "price",
+      "token",
+      "access_token"
+    ]
+  }
+}
