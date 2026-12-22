@@ -101,6 +101,34 @@ answer (and a one-character variant that must not match), shapes, a fixed-rng kn
 staying open, first-valid-wins with a twin refused or reset, denied handling, timeout via injected timers (ten minutes), idempotent cancel,
 no console in the modules and a silent full run (a positive control proves the pattern can match).
 
+## The client and the fake account service (trio 3b)
+
+`src/account/client.js` talks to the native routes only (`/api/v1/token`, `/me`, `/revoke`, `/history/days`, `/history`, `/health`): JSON, bearer
+in the Authorization header, never a cookie, an Origin header or a secret in a URL, an 8-second total deadline, redirects never followed,
+responses capped at 1 MiB, content type required. It validates ONLY the fields it uses (account id, email, verified flag, device id,
+token shape; history counts) and returns a normalized object that contains nothing else, so a `plan`, `entitlements`, `tier` or price in a
+response can never reach the bridge (errata A1). A failure is `{ok:false, code}` with a contract code or `network` / `timeout` /
+`bad_response`; the server's own sentence is never read; people see `contract.messageFor(code)`. A token that is not of the device-token shape
+never leaves the machine. The token request carries exactly the contract keys with `device` limited to the stored non-secret `id` and the
+`platform` enum, so the server builds the label (errata A4); the client refuses a code, verifier or redirect that does not match the contract
+shapes before sending anything.
+
+`scripts/lib/fake-account-server.js` is the contract's strict side for tests: PKCE S256 checked, the one-time code spent by ANY exchange
+attempt, the loopback redirect rule, any Origin refused on native routes (apex, www, null, loopback, the account origin itself), no CORS
+header on any response (recorded per hit), exact token request keys, a re-presented device id reused when it belongs to the same account
+(even if revoked) and replaced by a new device when it does not, and a closed history schema (forbidden key fragments, bad numbers, more
+than 100 days, unverified email; summed per basis across devices, replaced per device and day). It also provides the fake browser that
+performs the authorize GET and POST and the loopback callback, a blackhole listener, and `tamper` hooks (mutate, raw response, hang, rate limit,
+clock skew).
+
+Tests (`scripts/test-account-signin.js`, now 31 cases): a whole sign-in end to end, exact request keys and no label, device reuse and
+no-inheritance across accounts, the code burned by a wrong verifier, wrong redirect and expired code, local refusal of malformed inputs,
+deny, Origin matrix and CORS and cookie absence, `/me` and idempotent `/revoke`, malformed tokens never sent, extras dropped (plan,
+entitlements, tier, price, nested), 11 malformed-field variants, all 22 contract error codes, 11 malformed answers (redirect not followed,
+1.2 MB body), timeout versus network, rate limiting with retry-after, history counts-only with replace and cross-device sums, 11 refused
+payloads plus unverified plus a mixed accept/reject, and sign-out then sign-in then sync leaving totals unchanged (with the negative control
+that without the stored device id the totals double).
+
 ## Tests
 
 `node scripts/test-account-contract.js` (plain node, no Electron): pin, pin can fail, non-empty companion, no billing key, regexes and
