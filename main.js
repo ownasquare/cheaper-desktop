@@ -30,7 +30,9 @@ const { createExternalGateway } = require('./src/gateway-external');
 // The peek scan runs in its own process, one at a time, with a deadline (readiness gap G36).
 const { createPeekRefresher } = require('./src/peek-refresh');
 
-const PORT = process.env.CHEAPER_PORT || '8787';
+// Port and login-item come from `cheaper desktop`: src/desktop-launch.js.
+const { resolvePort, loginItemFromArgv } = require('./src/desktop-launch');
+const PORT = resolvePort();
 let tray = null;
 let win = null;
 let gateway = null;
@@ -849,6 +851,11 @@ const peekRefresher = createPeekRefresher({
 
 app.whenReady().then(() => {
   fixPath();
+  // `cheaper desktop --autostart` / `--no-autostart` pass this through.
+  const loginItem = loginItemFromArgv(process.argv);
+  if (loginItem !== null && (process.platform === 'darwin' || process.platform === 'win32')) {
+    app.setLoginItemSettings({ openAtLogin: loginItem, openAsHidden: true });
+  }
   // Register as the cheaper:// handler. On Windows, when running unpackaged
   // (`electron .` in dev), Electron itself is the "exe" the OS would launch, so
   // it needs the script path re-added as an explicit arg or the OS reopens plain
