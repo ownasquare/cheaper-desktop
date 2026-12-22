@@ -4,6 +4,26 @@ Written 2026-12-21 by the all-layers orchestrator thread. Files: `src/features.j
 `renderer/features.css` (panel), `main.js` (two IPC handlers and `gatewayPutJson`), `preload.js` (the `features` and `setFeature`
 bridge), `renderer/index.html` (the section), `scripts/test-features.js` (plain-node tests, `npm run test:features`).
 
+## Where this panel is shown today (update 2026-12-22)
+
+**The desktop window shows the gateway's own `/dashboard`, not this panel.** `main.js` `loadDashboard()` calls
+`loadURLWithToken(win.webContents, dashUrl(tab))`, which loads `http://localhost:<port>/dashboard` with the dashboard token as a header. Nothing in
+`main.js`, `preload.js` or `src/` calls `loadFile(` or names an `index.html`, so `renderer/index.html` (and with it `renderer/features.js`, `renderer/features.css`
+and the `src/features.js` list the panel reads) ships in the bundle but is **not loaded by the window**. The main-process half (`features:get`,
+`features:set` and the preload bridge) is still registered and tested, ready for a window that loads the renderer page; no window does today.
+The feature switches people actually use in the desktop app are the Features tab of the gateway dashboard (`cheaper://features` lands on it; see
+`2026-12-21-feature-evidence.md`).
+
+Consequence for **savings profiles** (the Speed / Balanced / Quality radio group, `cheaper-app` `docs/feature-toggles/2026-12-22-savings-profiles.md`):
+the control is built into the gateway's `dashboard.html`, so it reaches the desktop app with **no desktop change**, and a gateway older than that
+change shows neither the control nor a profile. The Features panel in this repo has no profile control and was not given one. If someone starts
+loading `renderer/index.html` in the window, the premise test below goes red and the profile control then needs a desktop port.
+
+What was run versus inferred: the `loadFile(` / `index.html` absence and the `loadURLWithToken(win.webContents, dashUrl(` line are **observed**
+(read from `main.js`, `preload.js` and every `.js` file under `src/` at desktop `d927c34`, and pinned by a test). That the radio group lives in
+`dashboard.html` is **inferred** from the cheaper-app design and doc (that file is not in this repo and was not opened here). That the running Electron
+app shows the dashboard is **inferred** from the code; Electron was not launched.
+
 ## What it does, and why
 
 The owner's requirement is that every token-saving layer has a toggle in the desktop UI and in the web admin UI, so a layer is never
@@ -29,10 +49,36 @@ its own Off / Shadow / On switch and no desktop release.
 
 ## Tests
 
-`scripts/test-features.js` (13 cases, plain node): grouping and counts, invalid payloads, clipping, lock reasons, error mapping, cache/stale/down,
-set (path, token, body, null reset, bad id and state refused before any request), a refused change, HTML escaping, accordion and search,
-disabled and busy switches, the info tip, and a static check that handlers, bridge, page and build list are all wired. Ran green on the day of
-writing (`node scripts/test-features.js`); Electron itself was not launched.
+`scripts/test-features.js` (**21 cases**, plain node, no Electron, no network). The first 14 (the original count here said 13, which was already stale:
+the contrast case added by the correction below made it 14): grouping and counts, invalid payloads, clipping, lock reasons, error mapping,
+cache/stale/down, set (path, token, body, null reset, bad id and state refused before any request), a refused change, HTML escaping, accordion and
+search, disabled and busy switches, the info tip, a static check that handlers, bridge, page and build list are all wired, and the contrast pairs.
+
+**Added 2026-12-22 (7 cases, the savings-profile tolerance block).** The gateway (cheaper-app) now adds a top-level `profile` object to
+`GET /api/v1/features`, a per-row `profile_state` (`"on"`, `"shadow"` or null) and the row `source` value `"profile"`. This panel reads none of them;
+these cases keep it tolerant of them, so a gateway that sends them never breaks the panel or its counts. They read
+`scripts/fixtures/features_payload_profile.json`, a byte copy of cheaper-app's `cli/assets/gateway/tests/fixtures/features_payload_profile.json`
+(real gateway output in five states: `shipped_default`, `default`, `applied_exact`, `custom`, `paused`; 28,156 bytes, sha256 `994a32b5e4da...`;
+copied 2026-12-22 from the cheaper-app worktree `savings-profiles-91dbdf`, where that file had an uncommitted edit on top of `c2f53608`, so check it
+against cheaper-app `origin/dev` before relying on the copy being current). The tests assert only shape and rows, never the profile's wording
+(`note`, `status.text`), which the server owns.
+
+- every state passes `viewOf` as `ok` with the counts its rows imply (hand-written known answers, plus counts derived from the raw rows), identical to
+  the same payload with `profile` and every `profile_state` removed, and also through `createClient.snapshot`;
+- `source: "profile"` (7 characters) survives the 20-character clip in `itemOf`, and `rowHtml`/`listHtml` print the same markup for it as for
+  `"default"` and for a row with `profile_state: "on"` as for one without (the renderer does not print `source` or `profile_state`);
+  a button is disabled exactly when the gateway says the row is not editable, and the kill-switch note follows `kill_switch` (the `paused` state);
+- a hostile `profile` (not an object, an array, 2 MB strings, cyclic, 5,000 levels deep, a getter that throws, a hostile `toString`) cannot break
+  `viewOf` or the client, and hostile row-level `profile_state` and `source` values change no count and reach the page unescaped nowhere;
+- **premise: the window shows the gateway dashboard.** `main.js` contains `loadURLWithToken(win.webContents, dashUrl(`, and no `loadFile(` call or
+  `index.html` name exists in `main.js`, `preload.js` or any `.js` file under `src/` (with positive controls: the same search finds
+  `loadURLWithToken(` and a known string in `src/`). If this goes red, someone started loading `renderer/index.html` and the profile control needs a
+  desktop port (spec section 7.1 of the savings-profiles design);
+- **premise: `DEEP_LINK_TABS` in `main.js` includes `features`** (parsed from the source, with positive controls). The behavioural deep-link test is
+  `scripts/test-deeplink-features.js`; this one only pins the allowlist entry beside the profile work.
+
+Ran 2026-12-22 through heavy-run (`--local`), explicit paths: see the results recorded below. Electron itself was not launched, and neither the Features
+tab in the gateway dashboard nor the profile control was opened or rendered by this change.
 
 ## What it touches
 

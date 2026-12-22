@@ -1,0 +1,964 @@
+{
+ "applied_exact": {
+  "features": [
+   {
+    "default": "off",
+    "docs": "docs/infra-savings/2026-12-21-more-layers-hoist.md",
+    "editable": true,
+    "env": "CHEAPER_LAYER_HOIST",
+    "group": "Prompt caching",
+    "id": "hoist",
+    "label": "Prompt-prefix caching (hoist)",
+    "live": true,
+    "locked_by": null,
+    "profile_state": "on",
+    "proof": "Net saving is an estimate (basis net_cache_estimate); no measured saving on real traffic yet. Shadow first.",
+    "source": "profile",
+    "state": "on",
+    "states": [
+     "off",
+     "shadow",
+     "on"
+    ],
+    "summary": "From a session's second call on, marks the repeated head (tools, system prompt) for the provider's prompt cache. Shadow records what it would do and changes nothing.",
+    "tier": null,
+    "wired": true
+   },
+   {
+    "default": "off",
+    "docs": "docs/infra-savings/2026-12-21-more-layers-delta.md",
+    "editable": true,
+    "env": "CHEAPER_LAYER_DELTA",
+    "group": "Prompt caching",
+    "id": "delta",
+    "label": "Stable-prefix caching (delta)",
+    "live": true,
+    "locked_by": null,
+    "profile_state": "on",
+    "proof": "Net saving is an estimate; no measured saving on real traffic yet. Shadow first.",
+    "source": "profile",
+    "state": "on",
+    "states": [
+     "off",
+     "shadow",
+     "on"
+    ],
+    "summary": "Places one cache breakpoint at the end of the run of leading blocks identical to the previous call, so a client with no caching of its own pays the cache-read rate for the stable part. The wire size is unchanged.",
+    "tier": null,
+    "wired": true
+   },
+   {
+    "default": "off",
+    "docs": "docs/infra-savings/2026-12-21-more-layers-budget.md",
+    "editable": true,
+    "env": "CHEAPER_LAYER_BUDGET",
+    "group": "Output length",
+    "id": "budget",
+    "label": "Shorter-answer hint (budget)",
+    "live": true,
+    "locked_by": null,
+    "profile_state": null,
+    "proof": "Counts and provider-reported output tokens per group are kept; whether shorter answers are as good is NOT measured.",
+    "source": "default",
+    "state": "off",
+    "states": [
+     "off",
+     "shadow",
+     "on"
+    ],
+    "summary": "Adds a length hint for the request's task class; it never lowers max_tokens (the provider bills the discarded turns). Shadow is the unhinted control group.",
+    "tier": null,
+    "wired": true
+   },
+   {
+    "default": "off",
+    "docs": "docs/infra-savings/2026-12-21-more-layers-prefetch.md",
+    "editable": true,
+    "env": "CHEAPER_LAYER_PREFETCH",
+    "group": "Observation",
+    "id": "prefetch",
+    "label": "Next-request predictor (prefetch)",
+    "live": true,
+    "locked_by": null,
+    "profile_state": null,
+    "proof": "Claims no saving and writes no saving row.",
+    "source": "default",
+    "state": "off",
+    "states": [
+     "off",
+     "shadow",
+     "on"
+    ],
+    "summary": "Observer only: records what it would predict. It cannot fire a call, because the gateway holds no key of its own and there is no semantic cache to store a result in.",
+    "tier": null,
+    "wired": true
+   }
+  ],
+  "kill_switch": false,
+  "profile": {
+   "applied": {
+    "on": 2,
+    "shadow": 0
+   },
+   "default": "balanced",
+   "error": null,
+   "held": [],
+   "held_total": 0,
+   "identical": false,
+   "kill_switch": false,
+   "note": "A profile never overrides a setting you made yourself, a setting in the environment, or the kill switch. Choosing another profile releases what the previous one switched on. 138 features are not classified yet; profiles leave them alone.",
+   "options": [
+    {
+     "caption": "Least added delay and fewest steps",
+     "detail": "Switches on only features that cut delay or steps, and only after they have been measured on real traffic. No available feature cuts agent steps yet. 1 feature would qualify once measured on real traffic.",
+     "id": "speed",
+     "label": "Speed",
+     "on": [
+      "budget"
+     ],
+     "on_total": 1,
+     "shadow": [],
+     "shadow_total": 0,
+     "waiting": [
+      "structured_output"
+     ],
+     "waiting_total": 1
+    },
+    {
+     "caption": "Measured savings, nothing risky",
+     "detail": "Switches on what has been measured on real traffic and cannot hurt answers, plus low-risk features that have the same proof.",
+     "id": "balanced",
+     "label": "Balanced",
+     "on": [
+      "delta",
+      "hoist"
+     ],
+     "on_total": 2,
+     "shadow": [],
+     "shadow_total": 0,
+     "waiting": [],
+     "waiting_total": 0
+    },
+    {
+     "caption": "Never changes what the model sees",
+     "detail": "Switches on only features that never change what the model sees, and only after they have been measured on real traffic. Anything that rewrites your text stays off.",
+     "id": "quality",
+     "label": "Quality",
+     "on": [
+      "delta",
+      "hoist"
+     ],
+     "on_total": 2,
+     "shadow": [],
+     "shadow_total": 0,
+     "waiting": [],
+     "waiting_total": 0
+    }
+   ],
+   "outside": [],
+   "outside_total": 0,
+   "pending": {
+    "add": 0,
+    "change": 0,
+    "remove": 0
+   },
+   "selected": {
+    "applied_at": 1766400000,
+    "id": "quality",
+    "source": "chosen"
+   },
+   "status": {
+    "action": null,
+    "kind": "exact",
+    "text": "Quality \u00b7 2 on \u00b7 0 in shadow"
+   },
+   "unclassified": {
+    "count": 138,
+    "on": 0,
+    "reasons": {
+     "inconsistent": 2,
+     "invalid_fields": 0,
+     "missing_fields": 14,
+     "no_record": 122
+    }
+   },
+   "version": 1
+  },
+  "store": {
+   "error": null
+  }
+ },
+ "custom": {
+  "features": [
+   {
+    "default": "off",
+    "docs": "docs/infra-savings/2026-12-21-more-layers-hoist.md",
+    "editable": true,
+    "env": "CHEAPER_LAYER_HOIST",
+    "group": "Prompt caching",
+    "id": "hoist",
+    "label": "Prompt-prefix caching (hoist)",
+    "live": true,
+    "locked_by": null,
+    "profile_state": "on",
+    "proof": "Net saving is an estimate (basis net_cache_estimate); no measured saving on real traffic yet. Shadow first.",
+    "source": "override",
+    "state": "off",
+    "states": [
+     "off",
+     "shadow",
+     "on"
+    ],
+    "summary": "From a session's second call on, marks the repeated head (tools, system prompt) for the provider's prompt cache. Shadow records what it would do and changes nothing.",
+    "tier": null,
+    "wired": true
+   },
+   {
+    "default": "off",
+    "docs": "docs/infra-savings/2026-12-21-more-layers-delta.md",
+    "editable": true,
+    "env": "CHEAPER_LAYER_DELTA",
+    "group": "Prompt caching",
+    "id": "delta",
+    "label": "Stable-prefix caching (delta)",
+    "live": true,
+    "locked_by": null,
+    "profile_state": "on",
+    "proof": "Net saving is an estimate; no measured saving on real traffic yet. Shadow first.",
+    "source": "profile",
+    "state": "on",
+    "states": [
+     "off",
+     "shadow",
+     "on"
+    ],
+    "summary": "Places one cache breakpoint at the end of the run of leading blocks identical to the previous call, so a client with no caching of its own pays the cache-read rate for the stable part. The wire size is unchanged.",
+    "tier": null,
+    "wired": true
+   },
+   {
+    "default": "off",
+    "docs": "docs/infra-savings/2026-12-21-more-layers-budget.md",
+    "editable": true,
+    "env": "CHEAPER_LAYER_BUDGET",
+    "group": "Output length",
+    "id": "budget",
+    "label": "Shorter-answer hint (budget)",
+    "live": true,
+    "locked_by": null,
+    "profile_state": null,
+    "proof": "Counts and provider-reported output tokens per group are kept; whether shorter answers are as good is NOT measured.",
+    "source": "env",
+    "state": "on",
+    "states": [
+     "off",
+     "shadow",
+     "on"
+    ],
+    "summary": "Adds a length hint for the request's task class; it never lowers max_tokens (the provider bills the discarded turns). Shadow is the unhinted control group.",
+    "tier": null,
+    "wired": true
+   },
+   {
+    "default": "off",
+    "docs": "docs/infra-savings/2026-12-21-more-layers-prefetch.md",
+    "editable": true,
+    "env": "CHEAPER_LAYER_PREFETCH",
+    "group": "Observation",
+    "id": "prefetch",
+    "label": "Next-request predictor (prefetch)",
+    "live": true,
+    "locked_by": null,
+    "profile_state": null,
+    "proof": "Claims no saving and writes no saving row.",
+    "source": "default",
+    "state": "off",
+    "states": [
+     "off",
+     "shadow",
+     "on"
+    ],
+    "summary": "Observer only: records what it would predict. It cannot fire a call, because the gateway holds no key of its own and there is no semantic cache to store a result in.",
+    "tier": null,
+    "wired": true
+   }
+  ],
+  "kill_switch": false,
+  "profile": {
+   "applied": {
+    "on": 2,
+    "shadow": 0
+   },
+   "default": "balanced",
+   "error": null,
+   "held": [
+    {
+     "by": "override",
+     "id": "hoist",
+     "label": "Prompt-prefix caching (hoist)",
+     "state": "off"
+    }
+   ],
+   "held_total": 1,
+   "identical": false,
+   "kill_switch": false,
+   "note": "A profile never overrides a setting you made yourself, a setting in the environment, or the kill switch. Choosing another profile releases what the previous one switched on. 138 features are not classified yet; profiles leave them alone.",
+   "options": [
+    {
+     "caption": "Least added delay and fewest steps",
+     "detail": "Switches on only features that cut delay or steps, and only after they have been measured on real traffic. No available feature cuts agent steps yet. 1 feature would qualify once measured on real traffic.",
+     "id": "speed",
+     "label": "Speed",
+     "on": [
+      "budget"
+     ],
+     "on_total": 1,
+     "shadow": [],
+     "shadow_total": 0,
+     "waiting": [
+      "structured_output"
+     ],
+     "waiting_total": 1
+    },
+    {
+     "caption": "Measured savings, nothing risky",
+     "detail": "Switches on what has been measured on real traffic and cannot hurt answers, plus low-risk features that have the same proof.",
+     "id": "balanced",
+     "label": "Balanced",
+     "on": [
+      "delta",
+      "hoist"
+     ],
+     "on_total": 2,
+     "shadow": [],
+     "shadow_total": 0,
+     "waiting": [],
+     "waiting_total": 0
+    },
+    {
+     "caption": "Never changes what the model sees",
+     "detail": "Switches on only features that never change what the model sees, and only after they have been measured on real traffic. Anything that rewrites your text stays off.",
+     "id": "quality",
+     "label": "Quality",
+     "on": [
+      "delta",
+      "hoist"
+     ],
+     "on_total": 2,
+     "shadow": [],
+     "shadow_total": 0,
+     "waiting": [],
+     "waiting_total": 0
+    }
+   ],
+   "outside": [
+    {
+     "by": "env",
+     "id": "budget",
+     "label": "Shorter-answer hint (budget)",
+     "state": "on"
+    }
+   ],
+   "outside_total": 1,
+   "pending": {
+    "add": 0,
+    "change": 0,
+    "remove": 0
+   },
+   "selected": {
+    "applied_at": 1766400000,
+    "id": "quality",
+    "source": "chosen"
+   },
+   "status": {
+    "action": null,
+    "kind": "custom",
+    "text": "Quality \u00b7 2 of your settings differ"
+   },
+   "unclassified": {
+    "count": 138,
+    "on": 0,
+    "reasons": {
+     "inconsistent": 2,
+     "invalid_fields": 0,
+     "missing_fields": 14,
+     "no_record": 122
+    }
+   },
+   "version": 1
+  },
+  "store": {
+   "error": null
+  }
+ },
+ "default": {
+  "features": [
+   {
+    "default": "off",
+    "docs": "docs/infra-savings/2026-12-21-more-layers-hoist.md",
+    "editable": true,
+    "env": "CHEAPER_LAYER_HOIST",
+    "group": "Prompt caching",
+    "id": "hoist",
+    "label": "Prompt-prefix caching (hoist)",
+    "live": true,
+    "locked_by": null,
+    "profile_state": null,
+    "proof": "Net saving is an estimate (basis net_cache_estimate); no measured saving on real traffic yet. Shadow first.",
+    "source": "default",
+    "state": "off",
+    "states": [
+     "off",
+     "shadow",
+     "on"
+    ],
+    "summary": "From a session's second call on, marks the repeated head (tools, system prompt) for the provider's prompt cache. Shadow records what it would do and changes nothing.",
+    "tier": null,
+    "wired": true
+   },
+   {
+    "default": "off",
+    "docs": "docs/infra-savings/2026-12-21-more-layers-delta.md",
+    "editable": true,
+    "env": "CHEAPER_LAYER_DELTA",
+    "group": "Prompt caching",
+    "id": "delta",
+    "label": "Stable-prefix caching (delta)",
+    "live": true,
+    "locked_by": null,
+    "profile_state": null,
+    "proof": "Net saving is an estimate; no measured saving on real traffic yet. Shadow first.",
+    "source": "default",
+    "state": "off",
+    "states": [
+     "off",
+     "shadow",
+     "on"
+    ],
+    "summary": "Places one cache breakpoint at the end of the run of leading blocks identical to the previous call, so a client with no caching of its own pays the cache-read rate for the stable part. The wire size is unchanged.",
+    "tier": null,
+    "wired": true
+   },
+   {
+    "default": "off",
+    "docs": "docs/infra-savings/2026-12-21-more-layers-budget.md",
+    "editable": true,
+    "env": "CHEAPER_LAYER_BUDGET",
+    "group": "Output length",
+    "id": "budget",
+    "label": "Shorter-answer hint (budget)",
+    "live": true,
+    "locked_by": null,
+    "profile_state": null,
+    "proof": "Counts and provider-reported output tokens per group are kept; whether shorter answers are as good is NOT measured.",
+    "source": "default",
+    "state": "off",
+    "states": [
+     "off",
+     "shadow",
+     "on"
+    ],
+    "summary": "Adds a length hint for the request's task class; it never lowers max_tokens (the provider bills the discarded turns). Shadow is the unhinted control group.",
+    "tier": null,
+    "wired": true
+   },
+   {
+    "default": "off",
+    "docs": "docs/infra-savings/2026-12-21-more-layers-prefetch.md",
+    "editable": true,
+    "env": "CHEAPER_LAYER_PREFETCH",
+    "group": "Observation",
+    "id": "prefetch",
+    "label": "Next-request predictor (prefetch)",
+    "live": true,
+    "locked_by": null,
+    "profile_state": null,
+    "proof": "Claims no saving and writes no saving row.",
+    "source": "default",
+    "state": "off",
+    "states": [
+     "off",
+     "shadow",
+     "on"
+    ],
+    "summary": "Observer only: records what it would predict. It cannot fire a call, because the gateway holds no key of its own and there is no semantic cache to store a result in.",
+    "tier": null,
+    "wired": true
+   }
+  ],
+  "kill_switch": false,
+  "profile": {
+   "applied": {
+    "on": 0,
+    "shadow": 0
+   },
+   "default": "balanced",
+   "error": null,
+   "held": [],
+   "held_total": 0,
+   "identical": false,
+   "kill_switch": false,
+   "note": "A profile never overrides a setting you made yourself, a setting in the environment, or the kill switch. Choosing another profile releases what the previous one switched on. 138 features are not classified yet; profiles leave them alone.",
+   "options": [
+    {
+     "caption": "Least added delay and fewest steps",
+     "detail": "Switches on only features that cut delay or steps, and only after they have been measured on real traffic. No available feature cuts agent steps yet. 1 feature would qualify once measured on real traffic.",
+     "id": "speed",
+     "label": "Speed",
+     "on": [
+      "budget"
+     ],
+     "on_total": 1,
+     "shadow": [],
+     "shadow_total": 0,
+     "waiting": [
+      "structured_output"
+     ],
+     "waiting_total": 1
+    },
+    {
+     "caption": "Measured savings, nothing risky",
+     "detail": "Switches on what has been measured on real traffic and cannot hurt answers, plus low-risk features that have the same proof.",
+     "id": "balanced",
+     "label": "Balanced",
+     "on": [
+      "delta",
+      "hoist"
+     ],
+     "on_total": 2,
+     "shadow": [],
+     "shadow_total": 0,
+     "waiting": [],
+     "waiting_total": 0
+    },
+    {
+     "caption": "Never changes what the model sees",
+     "detail": "Switches on only features that never change what the model sees, and only after they have been measured on real traffic. Anything that rewrites your text stays off.",
+     "id": "quality",
+     "label": "Quality",
+     "on": [
+      "delta",
+      "hoist"
+     ],
+     "on_total": 2,
+     "shadow": [],
+     "shadow_total": 0,
+     "waiting": [],
+     "waiting_total": 0
+    }
+   ],
+   "outside": [],
+   "outside_total": 0,
+   "pending": {
+    "add": 2,
+    "change": 0,
+    "remove": 0
+   },
+   "selected": {
+    "applied_at": null,
+    "id": "balanced",
+    "source": "default"
+   },
+   "status": {
+    "action": {
+     "kind": "apply",
+     "label": "Apply",
+     "profile": "balanced"
+    },
+    "kind": "default",
+    "text": "Balanced (default) \u00b7 2 features are ready to switch on."
+   },
+   "unclassified": {
+    "count": 138,
+    "on": 0,
+    "reasons": {
+     "inconsistent": 2,
+     "invalid_fields": 0,
+     "missing_fields": 14,
+     "no_record": 122
+    }
+   },
+   "version": 1
+  },
+  "store": {
+   "error": null
+  }
+ },
+ "paused": {
+  "features": [
+   {
+    "default": "off",
+    "docs": "docs/infra-savings/2026-12-21-more-layers-hoist.md",
+    "editable": false,
+    "env": "CHEAPER_LAYER_HOIST",
+    "group": "Prompt caching",
+    "id": "hoist",
+    "label": "Prompt-prefix caching (hoist)",
+    "live": true,
+    "locked_by": "CHEAPER_LAYERS_DISABLE",
+    "profile_state": "on",
+    "proof": "Net saving is an estimate (basis net_cache_estimate); no measured saving on real traffic yet. Shadow first.",
+    "source": "override",
+    "state": "off",
+    "states": [
+     "off",
+     "shadow",
+     "on"
+    ],
+    "summary": "From a session's second call on, marks the repeated head (tools, system prompt) for the provider's prompt cache. Shadow records what it would do and changes nothing.",
+    "tier": null,
+    "wired": true
+   },
+   {
+    "default": "off",
+    "docs": "docs/infra-savings/2026-12-21-more-layers-delta.md",
+    "editable": false,
+    "env": "CHEAPER_LAYER_DELTA",
+    "group": "Prompt caching",
+    "id": "delta",
+    "label": "Stable-prefix caching (delta)",
+    "live": true,
+    "locked_by": "CHEAPER_LAYERS_DISABLE",
+    "profile_state": "on",
+    "proof": "Net saving is an estimate; no measured saving on real traffic yet. Shadow first.",
+    "source": "profile",
+    "state": "off",
+    "states": [
+     "off",
+     "shadow",
+     "on"
+    ],
+    "summary": "Places one cache breakpoint at the end of the run of leading blocks identical to the previous call, so a client with no caching of its own pays the cache-read rate for the stable part. The wire size is unchanged.",
+    "tier": null,
+    "wired": true
+   },
+   {
+    "default": "off",
+    "docs": "docs/infra-savings/2026-12-21-more-layers-budget.md",
+    "editable": false,
+    "env": "CHEAPER_LAYER_BUDGET",
+    "group": "Output length",
+    "id": "budget",
+    "label": "Shorter-answer hint (budget)",
+    "live": true,
+    "locked_by": "CHEAPER_LAYERS_DISABLE",
+    "profile_state": null,
+    "proof": "Counts and provider-reported output tokens per group are kept; whether shorter answers are as good is NOT measured.",
+    "source": "env",
+    "state": "off",
+    "states": [
+     "off",
+     "shadow",
+     "on"
+    ],
+    "summary": "Adds a length hint for the request's task class; it never lowers max_tokens (the provider bills the discarded turns). Shadow is the unhinted control group.",
+    "tier": null,
+    "wired": true
+   },
+   {
+    "default": "off",
+    "docs": "docs/infra-savings/2026-12-21-more-layers-prefetch.md",
+    "editable": false,
+    "env": "CHEAPER_LAYER_PREFETCH",
+    "group": "Observation",
+    "id": "prefetch",
+    "label": "Next-request predictor (prefetch)",
+    "live": true,
+    "locked_by": "CHEAPER_LAYERS_DISABLE",
+    "profile_state": null,
+    "proof": "Claims no saving and writes no saving row.",
+    "source": "default",
+    "state": "off",
+    "states": [
+     "off",
+     "shadow",
+     "on"
+    ],
+    "summary": "Observer only: records what it would predict. It cannot fire a call, because the gateway holds no key of its own and there is no semantic cache to store a result in.",
+    "tier": null,
+    "wired": true
+   }
+  ],
+  "kill_switch": true,
+  "profile": {
+   "applied": {
+    "on": 2,
+    "shadow": 0
+   },
+   "default": "balanced",
+   "error": null,
+   "held": [],
+   "held_total": 0,
+   "identical": false,
+   "kill_switch": true,
+   "note": "A profile never overrides a setting you made yourself, a setting in the environment, or the kill switch. Choosing another profile releases what the previous one switched on. 138 features are not classified yet; profiles leave them alone.",
+   "options": [
+    {
+     "caption": "Least added delay and fewest steps",
+     "detail": "Switches on only features that cut delay or steps, and only after they have been measured on real traffic. No available feature cuts agent steps yet. 1 feature would qualify once measured on real traffic.",
+     "id": "speed",
+     "label": "Speed",
+     "on": [
+      "budget"
+     ],
+     "on_total": 1,
+     "shadow": [],
+     "shadow_total": 0,
+     "waiting": [
+      "structured_output"
+     ],
+     "waiting_total": 1
+    },
+    {
+     "caption": "Measured savings, nothing risky",
+     "detail": "Switches on what has been measured on real traffic and cannot hurt answers, plus low-risk features that have the same proof.",
+     "id": "balanced",
+     "label": "Balanced",
+     "on": [
+      "delta",
+      "hoist"
+     ],
+     "on_total": 2,
+     "shadow": [],
+     "shadow_total": 0,
+     "waiting": [],
+     "waiting_total": 0
+    },
+    {
+     "caption": "Never changes what the model sees",
+     "detail": "Switches on only features that never change what the model sees, and only after they have been measured on real traffic. Anything that rewrites your text stays off.",
+     "id": "quality",
+     "label": "Quality",
+     "on": [
+      "delta",
+      "hoist"
+     ],
+     "on_total": 2,
+     "shadow": [],
+     "shadow_total": 0,
+     "waiting": [],
+     "waiting_total": 0
+    }
+   ],
+   "outside": [],
+   "outside_total": 0,
+   "pending": {
+    "add": 0,
+    "change": 0,
+    "remove": 0
+   },
+   "selected": {
+    "applied_at": 1766400000,
+    "id": "quality",
+    "source": "chosen"
+   },
+   "status": {
+    "action": null,
+    "kind": "paused",
+    "text": "Paused: CHEAPER_LAYERS_DISABLE is set. Your choice is saved."
+   },
+   "unclassified": {
+    "count": 138,
+    "on": 0,
+    "reasons": {
+     "inconsistent": 2,
+     "invalid_fields": 0,
+     "missing_fields": 14,
+     "no_record": 122
+    }
+   },
+   "version": 1
+  },
+  "store": {
+   "error": null
+  }
+ },
+ "shipped_default": {
+  "features": [
+   {
+    "default": "off",
+    "docs": "docs/infra-savings/2026-12-21-more-layers-hoist.md",
+    "editable": true,
+    "env": "CHEAPER_LAYER_HOIST",
+    "group": "Prompt caching",
+    "id": "hoist",
+    "label": "Prompt-prefix caching (hoist)",
+    "live": true,
+    "locked_by": null,
+    "profile_state": null,
+    "proof": "Net saving is an estimate (basis net_cache_estimate); no measured saving on real traffic yet. Shadow first.",
+    "source": "default",
+    "state": "off",
+    "states": [
+     "off",
+     "shadow",
+     "on"
+    ],
+    "summary": "From a session's second call on, marks the repeated head (tools, system prompt) for the provider's prompt cache. Shadow records what it would do and changes nothing.",
+    "tier": null,
+    "wired": true
+   },
+   {
+    "default": "off",
+    "docs": "docs/infra-savings/2026-12-21-more-layers-delta.md",
+    "editable": true,
+    "env": "CHEAPER_LAYER_DELTA",
+    "group": "Prompt caching",
+    "id": "delta",
+    "label": "Stable-prefix caching (delta)",
+    "live": true,
+    "locked_by": null,
+    "profile_state": null,
+    "proof": "Net saving is an estimate; no measured saving on real traffic yet. Shadow first.",
+    "source": "default",
+    "state": "off",
+    "states": [
+     "off",
+     "shadow",
+     "on"
+    ],
+    "summary": "Places one cache breakpoint at the end of the run of leading blocks identical to the previous call, so a client with no caching of its own pays the cache-read rate for the stable part. The wire size is unchanged.",
+    "tier": null,
+    "wired": true
+   },
+   {
+    "default": "off",
+    "docs": "docs/infra-savings/2026-12-21-more-layers-budget.md",
+    "editable": true,
+    "env": "CHEAPER_LAYER_BUDGET",
+    "group": "Output length",
+    "id": "budget",
+    "label": "Shorter-answer hint (budget)",
+    "live": true,
+    "locked_by": null,
+    "profile_state": null,
+    "proof": "Counts and provider-reported output tokens per group are kept; whether shorter answers are as good is NOT measured.",
+    "source": "default",
+    "state": "off",
+    "states": [
+     "off",
+     "shadow",
+     "on"
+    ],
+    "summary": "Adds a length hint for the request's task class; it never lowers max_tokens (the provider bills the discarded turns). Shadow is the unhinted control group.",
+    "tier": null,
+    "wired": true
+   },
+   {
+    "default": "off",
+    "docs": "docs/infra-savings/2026-12-21-more-layers-prefetch.md",
+    "editable": true,
+    "env": "CHEAPER_LAYER_PREFETCH",
+    "group": "Observation",
+    "id": "prefetch",
+    "label": "Next-request predictor (prefetch)",
+    "live": true,
+    "locked_by": null,
+    "profile_state": null,
+    "proof": "Claims no saving and writes no saving row.",
+    "source": "default",
+    "state": "off",
+    "states": [
+     "off",
+     "shadow",
+     "on"
+    ],
+    "summary": "Observer only: records what it would predict. It cannot fire a call, because the gateway holds no key of its own and there is no semantic cache to store a result in.",
+    "tier": null,
+    "wired": true
+   }
+  ],
+  "kill_switch": false,
+  "profile": {
+   "applied": {
+    "on": 0,
+    "shadow": 0
+   },
+   "default": "balanced",
+   "error": null,
+   "held": [],
+   "held_total": 0,
+   "identical": true,
+   "kill_switch": false,
+   "note": "Today all three profiles switch the same features: none has been measured on real traffic. A profile never overrides a setting you made yourself, a setting in the environment, or the kill switch. Choosing another profile releases what the previous one switched on. 138 features are not classified yet; profiles leave them alone.",
+   "options": [
+    {
+     "caption": "Least added delay and fewest steps",
+     "detail": "Switches on only features that cut delay or steps, and only after they have been measured on real traffic. No available feature cuts agent steps yet. 2 features would qualify once measured on real traffic.",
+     "id": "speed",
+     "label": "Speed",
+     "on": [],
+     "on_total": 0,
+     "shadow": [],
+     "shadow_total": 0,
+     "waiting": [
+      "budget",
+      "structured_output"
+     ],
+     "waiting_total": 2
+    },
+    {
+     "caption": "Measured savings, nothing risky",
+     "detail": "Switches on what has been measured on real traffic and cannot hurt answers, plus low-risk features that have the same proof. 2 features would qualify once measured on real traffic.",
+     "id": "balanced",
+     "label": "Balanced",
+     "on": [],
+     "on_total": 0,
+     "shadow": [],
+     "shadow_total": 0,
+     "waiting": [
+      "delta",
+      "hoist"
+     ],
+     "waiting_total": 2
+    },
+    {
+     "caption": "Never changes what the model sees",
+     "detail": "Switches on only features that never change what the model sees, and only after they have been measured on real traffic. Anything that rewrites your text stays off. 2 features would qualify once measured on real traffic.",
+     "id": "quality",
+     "label": "Quality",
+     "on": [],
+     "on_total": 0,
+     "shadow": [],
+     "shadow_total": 0,
+     "waiting": [
+      "delta",
+      "hoist"
+     ],
+     "waiting_total": 2
+    }
+   ],
+   "outside": [],
+   "outside_total": 0,
+   "pending": {
+    "add": 0,
+    "change": 0,
+    "remove": 0
+   },
+   "selected": {
+    "applied_at": null,
+    "id": "balanced",
+    "source": "default"
+   },
+   "status": {
+    "action": null,
+    "kind": "default",
+    "text": "Balanced (default) \u00b7 no feature is switched on by a profile yet."
+   },
+   "unclassified": {
+    "count": 138,
+    "on": 0,
+    "reasons": {
+     "inconsistent": 2,
+     "invalid_fields": 0,
+     "missing_fields": 14,
+     "no_record": 122
+    }
+   },
+   "version": 1
+  },
+  "store": {
+   "error": null
+  }
+ }
+}
