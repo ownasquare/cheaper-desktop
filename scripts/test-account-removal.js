@@ -35,10 +35,10 @@ function copyTree(src, dst) {
   }
 }
 const stripMarked = (text) => text.replace(/^[^\n]*ACCOUNT-BEGIN[^\n]*\n[\s\S]*?^[^\n]*ACCOUNT-END[^\n]*\n/m, '');
-function makeCopy(name, { removeBlocks }) {
+function makeCopy(name, { removeBlocks, keepAccount }) {
   const dst = path.join(tmp, name);
   copyTree(R, dst);
-  fs.rmSync(path.join(dst, 'src', 'account'), { recursive: true, force: true });
+  if (!keepAccount) fs.rmSync(path.join(dst, 'src', 'account'), { recursive: true, force: true });
   if (removeBlocks) for (const f of ['main.js', 'preload.js']) fs.writeFileSync(path.join(dst, f), stripMarked(fs.readFileSync(path.join(dst, f), 'utf8')));
   return dst;
 }
@@ -49,6 +49,9 @@ function makeCopy(name, { removeBlocks }) {
   const baseEnv = { CHEAPER_ACCOUNT_BASE: fake.base };
   const removed = makeCopy('removed', { removeBlocks: true });
   const folderOnly = makeCopy('folder-only', { removeBlocks: false });
+  // THE CONTROL is an unmodified copy built by the same copyTree as the two removal copies, never the real tree: after `npm install` the real tree has node_modules/cheaper (the brand
+  // registry the splash and test-analytics read) and the copies, which skip node_modules, do not. All three share one layout, so any difference is the account layer's.
+  const controlTree = makeCopy('control', { removeBlocks: false, keepAccount: true });
 
   console.log('\n  G5 removal: src/account/, the preload lines and the guarded require are gone');
   await test('the copy really has none of it (grep for the effect, with a positive control against the real tree)', () => {
@@ -65,8 +68,11 @@ function makeCopy(name, { removeBlocks }) {
   // Each pre-existing script runs in the REAL tree first (the control) and then in each copy. A copy must behave exactly like the control: the same exit status and, when
   // the control is red for a reason of its own (for example test-analytics needs node_modules/cheaper or CHEAPER_CLI_DIR, which a remote host does not have), the same failure
   // text. At least four of the five must be green in the control, so the comparison is never vacuous.
-  const runScript = (dir, s) => { const r = spawnSync(process.execPath, [s], { cwd: dir, encoding: 'utf8', timeout: 120000, env: process.env }); const out = r.stdout + r.stderr; return { status: r.status, pass: /passed|: OK/.test(r.stdout), head: out.split('\n')[0].split(dir).join('<TREE>').split(R).join('<TREE>').slice(0, 160) }; };
-  const control = Object.fromEntries(preExisting.map((s) => [s, runScript(R, s)]));
+  // test-analytics reads the brand registry from the cheaper-app CLI; the copies have no node_modules, so point all three at the CLI folder the real tree resolves, when it has one.
+  const realCli = (() => { try { const b = require(path.join(R, 'src', 'brand.js')); const d = b.cliDir({ root: R }); return fs.existsSync(path.join(d, 'assets', 'gateway', 'app', 'brand_core.js')) ? d : null; } catch { return null; } })();
+  const scriptEnv = Object.assign({}, process.env, realCli && !process.env.CHEAPER_CLI_DIR ? { CHEAPER_CLI_DIR: realCli } : {});
+  const runScript = (dir, s) => { const r = spawnSync(process.execPath, [s], { cwd: dir, encoding: 'utf8', timeout: 120000, env: scriptEnv }); const out = r.stdout + r.stderr; return { status: r.status, pass: /passed|: OK/.test(r.stdout), head: out.split('\n')[0].split(dir).join('<TREE>').split(R).join('<TREE>').slice(0, 160) }; };
+  const control = Object.fromEntries(preExisting.map((s) => [s, runScript(controlTree, s)]));
   for (const [label, dir] of [['removed', removed], ['folder-only', folderOnly]]) {
     await test('every pre-existing script behaves unchanged in the ' + label + ' copy: ' + preExisting.map((s) => path.basename(s)).join(', '), () => {
       const green = preExisting.filter((s) => control[s].status === 0 && control[s].pass);
@@ -106,7 +112,7 @@ function makeCopy(name, { removeBlocks }) {
   for (const [name, opts] of Object.entries(scenarios)) {
     await test('identical in the real tree (account layer dormant or silent) and both removal copies: ' + name, async () => {
       const after = name.startsWith('tray') ? afterUser : null;
-      const a = await run(R, name, opts, after), b = await run(removed, name, opts, after), c = await run(folderOnly, name, opts, after);
+      const a = await run(controlTree, name, opts, after), b = await run(removed, name, opts, after), c = await run(folderOnly, name, opts, after);
       assert.strictEqual(a.loads.length, 2, 'two loads: splash and dashboard');
       assert.strictEqual(a.fp, b.fp, 'real tree vs removed copy:\n' + a.fp + '\n' + b.fp);
       assert.strictEqual(a.fp, c.fp, 'real tree vs folder-only copy');
@@ -121,7 +127,7 @@ function makeCopy(name, { removeBlocks }) {
     });
   }
   await test('the skip path of the real tree ends in the same two load calls as the removed copy (G3); the comparison can fail (the welcome run differs)', async () => {
-    const skip = await run(R, 'skip', { env: baseEnv, welcome: true }, async (h) => { await h.invoke('account:welcome', h.pageEvent(), 'skip'); await h.waitFor(() => h.rec.loads.some((l) => l.kind === 'wc')); });
+    const skip = await run(controlTree, 'skip', { env: baseEnv, welcome: true }, async (h) => { await h.invoke('account:welcome', h.pageEvent(), 'skip'); await h.waitFor(() => h.rec.loads.some((l) => l.kind === 'wc')); });
     const plain = await run(removed, 'plain', { env: baseEnv });
     assert.deepStrictEqual(skip.loads.length, 3);
     assert.deepStrictEqual(skip.loads.slice(1), plain.loads, 'splash then dashboard: the same two calls');

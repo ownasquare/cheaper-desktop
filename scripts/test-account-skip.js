@@ -14,6 +14,8 @@ const { createFakeAccountServer, createBlackhole } = require('./lib/fake-account
 const { makeSafeStorage } = require('./lib/fake-safe-storage');
 const { buildPages } = require(path.join(R, 'src', 'account', 'welcome.js'));
 const K = require(path.join(R, 'src', 'account', 'contract.js'));
+// the splash main.js builds at load: from the brand registry when node_modules/cheaper resolves (after npm install), else the legacy page; computed the same way here
+const SPLASH = (() => { const b = require(path.join(R, 'src', 'brand.js')); return b.splashUrl(b.load(b.cliDir({ root: R }))); })();
 
 const results = [];
 async function test(name, fn) {
@@ -46,14 +48,14 @@ const WATCHDOG = 20 * 60 * 1000;
     assert.ok(await dashboardLoaded(h), 'the dashboard was reached');
     const kinds = h.rec.loads.map((l) => l.kind);
     assert.deepStrictEqual(kinds, ['win', 'wc'], JSON.stringify(h.rec.loads.map((l) => [l.kind, l.url.slice(0, 40)])));
-    assert.ok(h.rec.loads[0].url.startsWith('data:text/html,') && h.rec.loads[0].url.includes('Starting%20Cheaper'), 'splash first');
+    assert.ok(h.rec.loads[0].url.startsWith('data:text/html,') && h.rec.loads[0].url === SPLASH, 'splash first');
     assert.strictEqual(h.rec.loads[1].url, h.dashUrl); assert.strictEqual(h.rec.loads[1].header, token);
   }
   async function expectWelcomeThenDashboard(h, suffix = '') {
     assert.ok(await dashboardLoaded(h), 'the dashboard was reached');
     assert.deepStrictEqual(h.rec.loads.map((l) => l.kind), ['win', 'win', 'wc']);
     assert.strictEqual(h.rec.loads[0].url, welcomePages.welcome);
-    assert.ok(h.rec.loads[1].url.includes('Starting%20Cheaper'));
+    assert.ok(h.rec.loads[1].url === SPLASH);
     assert.strictEqual(h.rec.loads[2].url, h.dashUrl + suffix);
   }
   const order = (h, a, b) => { const ev = h.rec.events.map((e) => e[0]); return ev.indexOf(a) !== -1 && ev.indexOf(a) < ev.indexOf(b); };
@@ -101,7 +103,7 @@ const WATCHDOG = 20 * 60 * 1000;
     await scenario({ env: base }, async (h, home) => {
       h.appEmit('open-url', 'cheaper://logs'); await launch(h);
       assert.ok(await dashboardLoaded(h));
-      assert.strictEqual(h.rec.loads[0].kind, 'win'); assert.ok(h.rec.loads[0].url.includes('Starting%20Cheaper'));
+      assert.strictEqual(h.rec.loads[0].kind, 'win'); assert.ok(h.rec.loads[0].url === SPLASH);
       assert.ok(h.rec.loads.find((l) => l.kind === 'wc').url.endsWith('#logs'), 'the deep link still lands on its tab');
       assert.ok(!fs.existsSync(stateFile(home)), 'shownAt not written: the next ordinary launch still shows it once');
     });
@@ -109,7 +111,7 @@ const WATCHDOG = 20 * 60 * 1000;
   await test('a cold-start cheaper:// argv link behaves the same', async () => {
     await scenario({ env: base, argv: ['cheaper://reports'] }, async (h, home) => {
       await launch(h); assert.ok(await dashboardLoaded(h));
-      assert.ok(h.rec.loads[0].url.includes('Starting%20Cheaper')); assert.ok(!fs.existsSync(stateFile(home)));
+      assert.ok(h.rec.loads[0].url === SPLASH); assert.ok(!fs.existsSync(stateFile(home)));
     });
   });
   await test('CHEAPER_NO_WELCOME=1 bypasses only the welcome and writes nothing', async () => {

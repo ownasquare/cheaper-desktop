@@ -260,7 +260,14 @@ passed), plus the pre-existing `check-deeplink` (39 checks), `check-workflows`, 
 `test-analytics` passes (86 tests) when `CHEAPER_CLI_DIR` points at the cheaper-app `cli` folder (run on this Mac). On a remote heavy-run host (no `node_modules/cheaper`) it exits 2 after the brand-registry lane's
 merge (`src/analytics.js` now requires `src/brand.js`, which reads `brand_core.js` from the cheaper-app CLI): "the brand registry cannot be read ... link node_modules/cheaper or set CHEAPER_CLI_DIR". That is not caused by
 the account layer: `test-account-removal` runs it in the real tree and in both removal copies and they fail identically (same status, same first line), and the removal test now compares every pre-existing script with
-its own control instead of assuming green. The control for the shared files: `test-main-analytics` at `origin/dev` 11190db before this lane, with no local changes,
+its own control instead of assuming green. **The control is an unmodified copy built by the same `copyTree` as the two removal copies, never the real tree** (a review point: after `npm install` the real tree has
+`node_modules/cheaper`, which the splash and `test-analytics` read through the brand registry, while the copies skip `node_modules`; comparing the real tree with the copies would have gone red on every release runner for a reason
+that is not the account layer). All three trees share one layout, and `CHEAPER_CLI_DIR` is passed to the spawned scripts when the real tree resolves a CLI folder, so `test-analytics` is covered where the CLI exists. The skip test
+likewise compares the splash with the one `main.js` builds (`brand.splashUrl(brand.load(brand.cliDir(...)))`) instead of a literal.
+
+The exact `npm test` list at the tip (17 scripts, printed from `package.json`), run through heavy-run on a remote host: 15 exit 0, including all nine account scripts and the removal test; `test-analytics` and `test-brand` (the brand lane's)
+exit 2 there for the registry prerequisite above. **`npm test` end to end with `node_modules/cheaper` present was NOT run** (heavy-run's local slot refused twice for load: exit 75), so that layout is `unverified`; what was run
+locally on this Mac is `test-analytics` alone with `CHEAPER_CLI_DIR` (86 tests, passed). The seven skip-test mutations (M20 to M26) were re-run after the splash change: 7 of 7 killed; the full 37 were killed at the previous tip. The control for the shared files: `test-main-analytics` at `origin/dev` 11190db before this lane, with no local changes,
 printed "all 6 main.js analytics tests passed" on the same host; it now has 8 (the "no account layer" case is reworded and the seam table and real-view cases added).
 
 The guarantees of design section 10, where each is proved:
