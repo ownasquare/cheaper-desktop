@@ -34,8 +34,12 @@ const checks = [
   ['setAsDefaultProtocolClient("cheaper")',
     /setAsDefaultProtocolClient\(\s*['"]cheaper['"]/.test(main)],
   ['cold-start process.argv scan', /process\.argv[\s\S]{0,300}cheaper:\/\//.test(main)],
-  ['the routed tab is ALLOWLISTED before it reaches executeJavaScript',
-    /\[\s*['"]dashboard['"]\s*,\s*['"]reports['"]\s*,\s*['"]logs['"]\s*,\s*['"]monitor['"]\s*\]/.test(main)],
+  ['the routed tab is ALLOWLISTED before it reaches executeJavaScript (exactly these five tabs, `features` included)',
+    /\[\s*['"]dashboard['"]\s*,\s*['"]reports['"]\s*,\s*['"]logs['"]\s*,\s*['"]monitor['"]\s*,\s*['"]features['"]\s*\]/.test(main)],
+  ['handleDeepLink() routes a tab only when DEEP_LINK_TABS contains it (the guard that makes `cheaper://nope` a no-op)',
+    /if \(!DEEP_LINK_TABS\.includes\(tab\)\) return;/.test(main)],
+  ['the tray has a "Feature evidence…" row that goes through the same handleDeepLink as View logs… and View reports…',
+    /label: 'Feature evidence…', click: \(\) => handleDeepLink\('cheaper:\/\/features'\)/.test(main)],
   ['a pendingDeepLink queue covers the cold-start race',
     /pendingDeepLink/.test(main)],
   ['the dashboard URL carries the gateway token from ~/.cheaper/dash.token',
@@ -63,6 +67,17 @@ if (wf) {
       /dist\/latest-linux\.yml/.test(wf)],
   );
 }
+
+// --- the allowlist as DATA: a positive and a negative case read from the real array (the behaviour of the real handler is run in
+// scripts/test-deeplink-features.js against the real main.js).
+let tabs = [];
+try { tabs = JSON.parse(/const DEEP_LINK_TABS = (\[[^\]]*\]);/.exec(main)[1].replace(/'/g, '"')); } catch { /* an unparseable literal fails both checks below */ }
+checks.push(
+  ['positive: cheaper://features is accepted (the array carries `features`; only plain lowercase words can ever reach executeJavaScript)',
+    tabs.includes('features') && tabs.length >= 5 && tabs.every((t) => /^[a-z]+$/.test(t))],
+  ['negative: cheaper://nope stays ignored (not in the array), and the array is exactly the five known tabs',
+    !tabs.includes('nope') && JSON.stringify(tabs) === JSON.stringify(['dashboard', 'reports', 'logs', 'monitor', 'features'])],
+);
 
 // --- navigation guard (preload.js unconditionally exposes `cheaper` to
 // whatever main.js's single BrowserWindow has loaded; these checks are the

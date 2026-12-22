@@ -100,7 +100,9 @@ let pendingDeepLink = null;
 // True once loadDashboard() has actually landed the window on the live
 // gateway-served /dashboard page (not the splash screen, not the error page).
 let dashboardReady = false;
-const DEEP_LINK_TABS = ['dashboard', 'reports', 'logs', 'monitor'];
+// `features` is the dashboard's existing Features tab (per-feature on/shadow/off switches and, from the feature-evidence build,
+// the evidence strip under each row). Tab names are the dashboard's own TABS, matched exactly against location.hash.
+const DEEP_LINK_TABS = ['dashboard', 'reports', 'logs', 'monitor', 'features'];
 
 // Parse + allowlist a `cheaper://<tab>` URL and route it via the dashboard's own
 // hash router. Never interpolate anything but the allowlisted tab name into
@@ -562,6 +564,7 @@ function refreshMenu() {
     // click would take, so the routing/allowlist/token logic only exists once.
     { label: 'View logs…', click: () => handleDeepLink('cheaper://logs') },
     { label: 'View reports…', click: () => handleDeepLink('cheaper://reports') },
+    { label: 'Feature evidence…', click: () => handleDeepLink('cheaper://features') },
     { label: 'Save savings report as PDF…', enabled: up, click: () => savePdfReport() },
     ...(accountItems.length ? [{ type: 'separator' }, ...accountItems] : []),
     { type: 'separator' },
