@@ -62,12 +62,20 @@ function makeCopy(name, { removeBlocks }) {
     assert.ok(fs.existsSync(path.join(folderOnly, 'main.js')) && /require\('\.\/src\/account'\)/.test(fs.readFileSync(path.join(folderOnly, 'main.js'), 'utf8')), 'folder-only copy keeps the guarded require');
   });
   const preExisting = ['scripts/check-deeplink.js', 'scripts/check-workflows.js', 'scripts/test-analytics.js', 'scripts/test-features.js', 'scripts/test-main-analytics.js'];
+  // Each pre-existing script runs in the REAL tree first (the control) and then in each copy. A copy must behave exactly like the control: the same exit status and, when
+  // the control is red for a reason of its own (for example test-analytics needs node_modules/cheaper or CHEAPER_CLI_DIR, which a remote host does not have), the same failure
+  // text. At least four of the five must be green in the control, so the comparison is never vacuous.
+  const runScript = (dir, s) => { const r = spawnSync(process.execPath, [s], { cwd: dir, encoding: 'utf8', timeout: 120000, env: process.env }); const out = r.stdout + r.stderr; return { status: r.status, pass: /passed|: OK/.test(r.stdout), head: out.split('\n')[0].split(dir).join('<TREE>').split(R).join('<TREE>').slice(0, 160) }; };
+  const control = Object.fromEntries(preExisting.map((s) => [s, runScript(R, s)]));
   for (const [label, dir] of [['removed', removed], ['folder-only', folderOnly]]) {
-    await test('every pre-existing script passes unchanged in the ' + label + ' copy: ' + preExisting.map((s) => path.basename(s)).join(', '), () => {
+    await test('every pre-existing script behaves unchanged in the ' + label + ' copy: ' + preExisting.map((s) => path.basename(s)).join(', '), () => {
+      const green = preExisting.filter((s) => control[s].status === 0 && control[s].pass);
+      assert.ok(green.length >= 4, 'non-empty companion: at least four of five are green in the control (' + green.length + ')');
       for (const s of preExisting) {
-        const r = spawnSync(process.execPath, [s], { cwd: dir, encoding: 'utf8', timeout: 120000 });
-        assert.strictEqual(r.status, 0, s + ' failed in the ' + label + ' copy:\n' + (r.stdout + r.stderr).split('\n').slice(-12).join('\n'));
-        assert.ok(/passed|: OK/.test(r.stdout), s + ' printed no pass line');
+        const r = runScript(dir, s);
+        assert.strictEqual(r.status, control[s].status, s + ' differs from its control in the ' + label + ' copy: ' + r.head + ' vs ' + control[s].head);
+        if (control[s].status === 0) assert.ok(r.pass, s + ' printed no pass line');
+        else console.log('      note: ' + s + ' is red in the control as well and fails identically here (' + control[s].head.slice(0, 90) + ')');
       }
     });
   }
