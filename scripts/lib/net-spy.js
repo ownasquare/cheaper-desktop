@@ -27,7 +27,11 @@ function install() {
   for (const [m, label] of [[http, 'http'], [https, 'https']]) { wrap(m, 'request', label + '.request', (a) => hostPort(a)); wrap(m, 'get', label + '.get', (a) => hostPort(a)); }
   wrap(net, 'connect', 'net.connect', (a) => hostPort(a));
   wrap(net, 'createConnection', 'net.createConnection', (a) => hostPort(a));
-  wrap(net.Socket.prototype, 'connect', 'socket.connect', (a) => (a[0] && typeof a[0] === 'object' ? { host: String(a[0].host || 'localhost'), port: Number(a[0].port || 0) } : { host: String(a[1] || 'localhost'), port: Number(a[0] || 0) }));
+  // Socket#connect receives either (options), (port, host) or node's own pre-normalized array [options, cb]
+  wrap(net.Socket.prototype, 'connect', 'socket.connect', (a) => {
+    const o = Array.isArray(a[0]) ? a[0][0] : a[0];
+    return o && typeof o === 'object' ? { host: String(o.host || 'localhost'), port: Number(o.port || 0) } : { host: String(a[1] || 'localhost'), port: Number(a[0] || 0) };
+  });
   if (typeof global.fetch === 'function') wrap(global, 'fetch', 'fetch', (a) => hostPort([typeof a[0] === 'string' || a[0] instanceof URL ? a[0] : a[0] && a[0].url]));
   return { seen, restore: () => { while (undo.length) undo.pop()(); },
     ports: () => [...new Set(seen.map((s) => s.port))], hosts: () => [...new Set(seen.map((s) => s.host))] };

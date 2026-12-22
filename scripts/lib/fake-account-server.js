@@ -130,17 +130,24 @@ async function createFakeAccountServer(opts = {}) {
       const b = await readBody(req, K.LIMITS.historyBodyBytes);
       if (b.tooBig) return fail(res, 'payload_too_large');
       if (!/^application\/json/i.test(req.headers['content-type'] || '')) return fail(res, 'unsupported_media_type');
-      let j; try { j = JSON.parse(b.text); } catch { return fail(res, 'bad_request'); }
+      // Mirrors the real Worker (workers/account/src/history.mjs, read 2026-12-21): STRUCTURE faults (bad JSON, unknown or forbidden key, bad envelope,
+      // an unparseable day, a duplicate day/basis, more than 100 ROWS) answer 422 schema_rejected and store NOTHING; out-of-range VALUES on an otherwise
+      // well-formed row (scope, basis, counts, a day before 2020 or in the future) are listed in `rejected` while the good rows are accepted.
+      let j; try { j = JSON.parse(b.text); } catch { return fail(res, 'schema_rejected'); }
       S.lastHistoryBody = b.text;
+      const real = (s) => { if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false; const t = new Date(s + 'T00:00:00Z'); return !Number.isNaN(t.getTime()) && t.toISOString().slice(0, 10) === s; };
       if (!checkClosed(j, K.HISTORY.payloadKeys) || forbiddenKey(j) || j.schema !== 1 || !checkClosed(j.client, K.HISTORY.clientKeys) || !['desktop', 'cli'].includes(j.client.kind)
-        || typeof j.client.version !== 'string' || !checkClosed(j.catalog, K.HISTORY.catalogKeys) || typeof j.catalog.digest !== 'string' || !Array.isArray(j.days) || j.days.length > K.LIMITS.historyMaxDays * 2) return fail(res, 'schema_rejected');
-      const accepted = []; const rejected = []; const limitDay = new Date(now() + K.LIMITS.historyMaxFutureDays * 86400000).toISOString().slice(0, 10);
-      const distinctDays = new Set(j.days.map((d) => d && d.day));
-      if (distinctDays.size > K.LIMITS.historyMaxDays) return fail(res, 'schema_rejected');
+        || typeof j.client.version !== 'string' || j.client.version.length > 40 || !/^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]{1,32})?$/.test(j.client.version)
+        || !checkClosed(j.catalog, K.HISTORY.catalogKeys) || typeof j.catalog.digest !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(j.catalog.digest) || !real(j.catalog.as_of)
+        || !Array.isArray(j.days) || j.days.length > K.LIMITS.historyMaxDays) return fail(res, 'schema_rejected');
+      const accepted = []; const rejected = []; const seen = new Set(); const limitDay = new Date(now() + K.LIMITS.historyMaxFutureDays * 86400000).toISOString().slice(0, 10);
       for (const d of j.days) {
-        if (!checkClosed(d, K.HISTORY.dayKeys) || d.scope !== 'all' || d.scope_key !== '' || !K.HISTORY.bases.includes(d.basis) || !isInt(d.calls) || !isInt(d.tokens) || !isInt(d.unpriced_calls)) return fail(res, 'schema_rejected');
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(d.day) || d.day < K.LIMITS.historyMinDay || d.day > limitDay) { rejected.push({ day: d.day, code: 'schema_rejected' }); continue; }
-        accepted.push(d);
+        if (!checkClosed(d, K.HISTORY.dayKeys) || !real(d.day)) return fail(res, 'schema_rejected');
+        const id = [d.day, d.scope, d.scope_key, d.basis].join('|'); if (seen.has(id)) return fail(res, 'schema_rejected'); seen.add(id);
+      }
+      for (const d of j.days) {
+        const ok = d.scope === 'all' && d.scope_key === '' && K.HISTORY.bases.includes(d.basis) && isInt(d.calls) && isInt(d.tokens) && isInt(d.unpriced_calls) && d.day >= K.LIMITS.historyMinDay && d.day <= limitDay;
+        if (ok) accepted.push(d); else rejected.push({ day: d.day, code: 'schema_rejected' });
       }
       for (const d of accepted) S.history.set([acct.id, dev.id, d.day, d.basis].join('|'), { calls: d.calls, tokens: d.tokens, unpriced_calls: d.unpriced_calls }); // replace the day, per device and basis
       return out(200, { ok: true, accepted: accepted.length, rejected });
@@ -170,10 +177,10 @@ async function createFakeAccountServer(opts = {}) {
     const email = req.headers['x-fake-session'];
     const acct = email && S.accounts.get(email);
     if (!acct) return fail(res, 'unauthorized');
-    if (params.decision === 'deny') return send(res, 200, { ok: true, redirect: params.redirect_uri + '?error=access_denied&state=' + params.state });
+    if (params.decision === 'deny') return send(res, 200, { ok: true, redirect_url: params.redirect_uri + '?error=access_denied&state=' + params.state });
     const code = rnd(32);
     S.codes.set(sha(code), { accountId: acct.id, redirect: params.redirect_uri, challenge: params.code_challenge, expires: now() + K.LIMITS.codeTtlSeconds * 1000 });
-    return send(res, 200, { ok: true, redirect: params.redirect_uri + '?code=' + code + '&state=' + params.state });
+    return send(res, 200, { ok: true, redirect_url: params.redirect_uri + '?code=' + code + '&state=' + params.state });
   }
 
   const server = http.createServer((req, res) => {
@@ -201,9 +208,9 @@ async function createFakeAccountServer(opts = {}) {
       const p = await call('POST', '/authorize', { origin: base, 'x-fake-session': email, 'content-type': 'application/json' }, JSON.stringify(params));
       const body = JSON.parse(p.body);
       if (!body.ok) return { ok: false, stage: 'decision', code: body.error && body.error.code };
-      const r = new URL(body.redirect);
+      const r = new URL(body.redirect_url);
       const cb = await call('GET', r.pathname + r.search, {}, null, Number(r.port));
-      return { ok: true, callbackStatus: cb.status, redirect: body.redirect };
+      return { ok: true, callbackStatus: cb.status, redirect: body.redirect_url };
     },
   };
   function call(method, path, headers, body, port) {
@@ -215,8 +222,19 @@ async function createFakeAccountServer(opts = {}) {
     });
   }
 
+  // A whole sign-in through the real pkce, loopback and client modules (not through main.js): resolves the exchange result {ok, token, deviceId, account}.
+  async function signIn({ email = 'a@example.com', verified = false, deviceId, platform = 'darwin' } = {}) {
+    const pkce = require('../../src/account/pkce'), loopback = require('../../src/account/loopback'), { createClient } = require('../../src/account/client');
+    const g = pkce.generate(); const l = await loopback.start({ state: g.state });
+    const redirectUri = 'http://127.0.0.1:' + l.port + '/callback';
+    const q = new URLSearchParams({ response_type: 'code', client_id: K.CLIENT_ID, redirect_uri: redirectUri, state: g.state, code_challenge: g.challenge, code_challenge_method: 'S256', screen_hint: 'login', platform });
+    await browser.completeSignIn(base + '/authorize?' + q, { email, verified });
+    const r = await l.result;
+    return createClient({ base }).exchange({ code: r.code, verifier: g.verifier, redirectUri, deviceId, platform });
+  }
+
   return Object.assign(S, {
-    base, port: server.address().port, browser, ensureAccount, call,
+    base, port: server.address().port, browser, ensureAccount, call, signIn,
     paths: () => S.hits.map((h) => h.method + ' ' + h.path),
     clear: () => { S.hits.length = 0; },
     close: () => new Promise((r) => { try { server.closeAllConnections(); } catch { /* old node */ } server.close(() => r()); }),

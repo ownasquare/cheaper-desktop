@@ -19,13 +19,13 @@
     "predist:linux": "node scripts/verify-bundle.js",
     "check:deeplink": "node scripts/check-deeplink.js",
     "check:workflows": "node scripts/check-workflows.js",
-    "test": "node scripts/check-deeplink.js && node scripts/check-workflows.js && node scripts/test-analytics.js && node scripts/test-features.js && node scripts/test-brand.js && node scripts/test-main-analytics.js && node scripts/test-gateway-deps.js && node scripts/test-gateway-log.js && node scripts/test-account-contract.js && node scripts/test-account-state.js && node scripts/test-account-welcome.js && node scripts/test-account-signin.js && node scripts/test-account-vault.js && node scripts/test-account-skip.js && node scripts/test-account-removal.js",
+    "test": "node scripts/check-deeplink.js && node scripts/check-workflows.js && node scripts/test-analytics.js && node scripts/test-features.js && node scripts/test-brand.js && node scripts/test-main-analytics.js && node scripts/test-gateway-deps.js && node scripts/test-gateway-log.js && node scripts/test-account-contract.js && node scripts/test-account-state.js && node scripts/test-account-welcome.js && node scripts/test-account-signin.js && node scripts/test-account-vault.js && node scripts/test-account-skip.js && node scripts/test-account-removal.js && node scripts/test-account-flow.js && node scripts/test-account-sync.js",
     "test:gateway-deps": "node scripts/test-gateway-deps.js && node scripts/test-gateway-log.js",
     "test:analytics": "node scripts/test-analytics.js",
     "test:features": "node scripts/test-features.js",
     "test:brand": "node scripts/test-brand.js",
     "test:main-analytics": "node scripts/test-main-analytics.js",
-    "test:account": "node scripts/test-account-contract.js && node scripts/test-account-state.js && node scripts/test-account-welcome.js && node scripts/test-account-signin.js && node scripts/test-account-vault.js && node scripts/test-account-skip.js && node scripts/test-account-removal.js"
+    "test:account": "node scripts/test-account-contract.js && node scripts/test-account-state.js && node scripts/test-account-welcome.js && node scripts/test-account-signin.js && node scripts/test-account-vault.js && node scripts/test-account-skip.js && node scripts/test-account-removal.js && node scripts/test-account-flow.js && node scripts/test-account-sync.js"
   },
   "devDependencies": {
     "@electron/notarize": "^2.5.0",

@@ -48,7 +48,9 @@ let account = null;
 try {
   account = require('./src/account').create({
     electron: { shell, dialog, safeStorage: require('electron').safeStorage },
-    isPackaged: app.isPackaged, platform: process.platform,
+    isPackaged: app.isPackaged, platform: process.platform, version: app.getVersion(),
+    // history sync reads the LOCAL gateway through this closure (30 s, token as a header); src/account never touches dash.token
+    gatewayGet: (route) => gatewayGetJson(route, dashToken(), 30000),
     ui: {
       // every way out of the welcome ends in the same two calls the app has always made
       finish: () => { if (win && !win.isDestroyed()) { win.loadURL(SPLASH_HTML); loadDashboard(); } },
