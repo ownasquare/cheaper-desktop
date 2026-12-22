@@ -95,6 +95,14 @@ const clock = () => new Date('2026-12-21T10:00:00');
     assert.ok(Object.keys(cases).length >= 19, 'non-empty companion');
     for (const [name, f] of Object.entries(cases)) assert.throws(() => S.assertClosed(mut(f)), /refused/, name);
   });
+  await test('the forbidden-fragment scan finds a forbidden key at any depth and nothing in a real payload (every contract fragment is exercised)', () => {
+    assert.strictEqual(S.forbiddenKey({ a: { b: [{ ok: 1 }, { usd: 1 }] } }), 'usd');
+    assert.strictEqual(S.forbiddenKey([{ x: { Session_Id: 1 } }]), 'Session_Id', 'case-insensitive');
+    for (const f of K.HISTORY.forbiddenKeyFragments) assert.strictEqual(S.forbiddenKey({ ['my_' + f + '_x']: 1 }), 'my_' + f + '_x', f);
+    const t = S.readTrend(body([point('2026-12-20', [1, 2], [3, 4])]), TODAY);
+    assert.strictEqual(S.forbiddenKey(S.payloadOf(t.days, { version: '0.4.1', digest: t.digest, asOf: t.asOf })), null);
+    assert.strictEqual(S.forbiddenKey(null), null); assert.strictEqual(S.forbiddenKey('x'), null);
+  });
   await test('payload version: a real version is sent, anything else becomes 0.0.0; 50 days is exactly the 100-row limit', () => {
     assert.strictEqual(S.payloadOf([], { version: '0.4.1', digest: 'a', asOf: '2026-12-01' }).client.version, '0.4.1');
     assert.strictEqual(S.payloadOf([], { version: 'weird version', digest: 'a', asOf: '2026-12-01' }).client.version, '0.0.0');

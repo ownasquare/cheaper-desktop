@@ -1,8 +1,8 @@
 # Desktop optional account (lane D)
 
-Written 2026-12-21 by the lane D build thread. Status: in progress, updated with each landed trio. Nothing here was deployed, no real
-account exists, no real email was sent, no real model was called, and the packaged account base is the empty string, so a shipped build shows
-and does nothing account-related.
+Written 2026-12-21 by the lane D build thread. Status: built and landed on `origin/dev` (see the commit list at the end); the packaged account base is
+the empty string, so a shipped build shows and does nothing account-related until the owner fills it after the account service is deployed and read back.
+Nothing here was deployed, no real account exists, no real email was sent, no real model was called, no hosted system was contacted.
 
 ## What it does and why
 
@@ -24,13 +24,17 @@ Errata applied (A1): no billing field anywhere. The contract has no `plan`, `ent
 the fields it uses and ignores extras; the bridge view never carries `tier`, `plan`, a token or a price. (A4): the device label is built by
 the server; the client sends only the stored non-secret `device.id` and the `platform` enum.
 
-## Files (this trio)
+## Files
 
 | File | Purpose |
 | --- | --- |
 | `docs/account/account-contract-v1.json` | the vendored contract, byte-identical |
 | `src/account/contract.js` | run-time constants and the customer-safe sentence for every contract error code |
-| `scripts/test-account-contract.js` | the drift test and the message table test (12 cases) |
+| `src/account/{config,state,welcome,pkce,loopback,client,vault,flow,sync,index}.js` | base and kill switches, first-run state, the pages, PKCE, the loopback listener, the native client, the vault, one sign-in, history sync, the controller |
+| `main.js`, `preload.js`, `package.json`, `.github/workflows/release.yml` | the seam (marked `ACCOUNT-BEGIN`/`ACCOUNT-END` where it can be removed), four bridge members, the test chain, an `npm test` step before any build |
+| `scripts/test-account-{contract,state,welcome,signin,vault,skip,removal,flow,sync}.js` | the tests (below) |
+| `scripts/lib/{fake-account-server,main-harness,net-spy,fake-safe-storage}.js` | the strict fake account service and fake browser, the recording electron harness, the zero-network spy, a real-AES safeStorage stand-in |
+| `scripts/mutate-account.js`, `scripts/smoke-welcome-window.js` | the red-green-red driver (`npm run mutate:account`) and the real-window smoke (`npm run smoke:welcome`, needs Electron) |
 
 ## Base, kill switches and the state file (trio 2a)
 
@@ -248,13 +252,125 @@ no consent no request; the literal-payload dialog; forward-only first cycle; unc
 401, 429 and bad-answer scheduling; 120 days in three requests of at most 100 rows; another account's consent; Turn off; earlier days; sign-out, sign-in, sync leaves
 the server totals unchanged (with the doubling negative control); tray rows; and four cases through the real `main.js` (tray, dialog, header token, restart, sign-out).
 
-## Tests
+## Tests and results
 
-`node scripts/test-account-contract.js` (plain node, no Electron): pin, pin can fail, non-empty companion, no billing key, regexes and
-limits, error table both directions, routes and keys, history schema, bridge keys, every contract error code has a short customer-safe
-sentence of the desktop's own (the server's text is never shown), client-side outcomes, no password-like wording in the module.
-Ran green through heavy-run on 2026-12-21 (12 of 12). Mutation results are listed in the final section when the mutation driver lands.
+All plain node (stubbed electron, a local gateway stand-in, a strict fake account service on loopback); run through heavy-run on a remote host at the merged tip
+of `origin/dev` on 2026-12-21: `test-account-contract` 12, `-state` 24, `-welcome` 16, `-signin` 31, `-vault` 12, `-skip` 34, `-removal` 13, `-flow` 10, `-sync` 27 (all
+passed), plus the pre-existing `check-deeplink` (39 checks), `check-workflows`, `test-analytics` (84), `test-features`, `test-main-analytics` (8), `test-gateway-deps` and
+`test-gateway-log` from other lanes, all green. The control for the shared files: `test-main-analytics` at `origin/dev` 11190db before this lane, with no local changes,
+printed "all 6 main.js analytics tests passed" on the same host; it now has 8 (the "no account layer" case is reworded and the seam table and real-view cases added).
 
-## What is not verified
+The guarantees of design section 10, where each is proved:
+- **G1** decision table: `test-account-state` (state-file rows) and `test-account-skip` (launch reasons, open-url before ready, cold-start link, NO_WELCOME, unreadable state, unusable home).
+- **G2** zero network: `test-account-skip` (host-allowlist spy over `http`, `https`, `net`, `Socket#connect`, `fetch`, plus `openExternal`, electron `net`/`session` and armed timers:
+  skip, restart, idle, quit touch only the gateway port) with its positive controls (the spy catches a direct request; `test-account-flow`: a SIGNED-IN launch trips it with exactly
+  `GET /api/v1/me` and arms no timer).
+- **G3** order: `startGateway()` (the pip/python spawn) precedes the window on the dormant, skip and welcome paths; the skip path ends in the same two load calls as the removed copy.
+- **G4/G5** byte identity and removal: `test-account-removal`.
+- **G7** blackhole: `test-account-skip` (account host never answers, safeStorage unavailable, `~/.cheaper` a plain file: the app reaches the dashboard; Create against a blackhole ends in the error screen
+  and Skip still reaches the dashboard).
+- **G8** no secret on disk, in IPC, in a log or at the gateway: `test-account-flow` (scan of every file under `~/.cheaper` for the token, verifier, code and email in clear, base64 and hex;
+  `dash.token` byte-identical; every bridge return value; the gateway stand-in's request log; captured console) and `test-account-vault` (real AES ciphertext).
+- **S7** no password anywhere: `test-account-contract` greps every file in `src/account` and every welcome page (a planted string proves the pattern matches).
 
-Everything hosted. Real-window behaviour (see the manual checks list in the final doc revision). Mutation results for this file: pending.
+### Mutations (`node scripts/mutate-account.js`, run on a remote host; 37 mutations, one guarded line each)
+
+The driver copies the tree, requires the anchor to occur exactly once and the file to change, runs the named test and requires it to go RED on the named case; a control run proves every test is
+green first. First run: 35 of 37 killed, and the two survivors were real gaps, fixed and re-run (both then killed): **M28** (removing the single-flight early return in `flow.js`) survived
+because the old test only counted browser opens, so the test now counts listeners bound for three Sign in clicks (exactly one); **M32** (the forbidden-fragment walk in `assertClosed`) survived because
+every level is already an exact-key check, so the walk is now its own exported function with a known-answer test that exercises every contract fragment.
+
+| ID | Guarded line | Test that went red |
+| --- | --- | --- |
+| M01 | state: the read-back must equal what was written | state: a read-back that does not return what was written |
+| M02 | state: only ENOENT means absent | state: read errors other than "absent" |
+| M03 | state: file mode 0600 | state: the file is 0600 |
+| M04 | config: a packaged build ignores the override | state: a packaged build ignores CHEAPER_ACCOUNT_BASE |
+| M05 | config: the loopback base is anchored at the end | state: hostile or malformed overrides |
+| M06 | welcome: Skip has autofocus | welcome: screen A: three real buttons |
+| M07 | welcome: the CSP hash is of the real script | welcome: exactly one inline script |
+| M08 | welcome: muted text contrast in dark | welcome: light and dark are separate contracts |
+| M09 | loopback: the state must match | signin: anything but the exact callback |
+| M10 | loopback: the Host header must be the listener's | signin: anything but the exact callback |
+| M11 | client: a malformed token is never sent | signin: a malformed token never leaves |
+| M12 | client: the access token shape is validated | signin: a response missing a field |
+| M13 | client: extra response fields are dropped | signin: extra response fields |
+| M14 | client: no Origin header | signin: a whole sign-in against the fake service |
+| M15 | vault: ciphertext, never the plain JSON | vault: with an OS store: persisted |
+| M16 | vault: the plain-text Linux backend is refused | vault: without an OS store |
+| M17 | index: the account view never carries `paid` | main-analytics: the account layer's own views never say paid |
+| M18 | main: `isPaidTier` is a positive match | main-analytics: isPaidTier is false for every view |
+| M19 | main: `showWindow` defaults to silent | check-deeplink: showWindow() takes a reason |
+| M20 | index: only 'normal' may ask | skip: an open-url that arrives BEFORE whenReady |
+| M21 | index: `cheaper-welcome://` only from the exact welcome page | skip: a dashboard page cannot trigger |
+| M22 | main: the welcome IPC needs the main frame | skip: a dashboard page cannot trigger |
+| M23 | main: the dashboard IPC needs a localhost page | skip: the dashboard bridge answers only |
+| M24 | index: Escape skips | skip: welcome resolved by Escape |
+| M25 | index: the 20-minute watchdog | skip: the 20-minute watchdog |
+| M26 | index: Enter with nothing focused skips | skip: Enter with nothing focused |
+| M27 | main: account pages in `trustedDataPages` | check-deeplink: trustedDataPages |
+| M28 | flow: single-flight | flow: single-flight (after the fix) |
+| M29 | index: a different account clears consent | flow: DIFFERENT account |
+| M30 | index: Retry repeats the last intent | flow: Deny in the browser |
+| M31 | sync: a truncated read uploads nothing | sync: a truncated read |
+| M32 | sync: the forbidden-fragment scan | sync: the forbidden-fragment scan (after the fix) |
+| M33 | sync: no consent, no request | sync: NO CONSENT, NO REQUEST |
+| M34 | sync: day-level and per-basis unpriced must agree | sync: the trailing undated point |
+| M35 | sync: forward only | sync: Turn on records consent |
+| M36 | sync: Not now is the default button | sync: the consent dialog shows the LITERAL payload |
+| M37 | the vendored contract is byte-identical | contract: byte-identical |
+
+The removal test has its own negative control (a copy with one unguarded `account` reference throws) and the spy tests have positive controls; those are inside the tests and need no driver.
+
+## Real-window smoke (Electron 31.7.7, from the cache already on this Mac; nothing was downloaded)
+
+`scripts/smoke-welcome-window.js` runs under a real Electron with the REAL `preload.js` and `src/account` and the same will-navigate, before-input-event and `account:welcome` wiring as `main.js` (that handler is
+a copy), against hidden windows, a loopback base and a recording shell; it never touches safeStorage. It checks: the data: page loads and `getURL()` equals the exact string; the bridge is exposed; autofocus lands on
+Skip; a REAL mouse click on Skip resolves through the bridge and `senderFrame` is the main frame; with no preload the same click on Create is a form navigation seen by `will-navigate` and starts the sign-in; Escape and
+Enter reach `before-input-event` and skip; a dashboard-origin page calling `accountWelcome` gets `false`. Result: see the block below (filled in after the run).
+
+RESULT: pending at the time of this commit.
+
+## Decisions, deviations and open questions
+
+- **Errata won over the brief** where they differ: no `plan`, `entitlements`, `tier` or price anywhere (the client validates only the fields it uses and drops the rest; the bridge view never carries them);
+  `isPaidTier()` is a positive match on `paid === true`; `showWindow` defaults to silent and only `whenReady` passes `'normal'`; the welcome page has ONE inline script, allowed by its sha256 hash, so the brief's
+  "welcome page has no `<script`" check became "exactly one hashed script, no external script" (errata C1 needs the click relay); the device label is never sent; a stable device id is re-presented.
+- **Copy.** Design 7.4 and 13.3 are used verbatim, so the welcome says "An optional free account keeps your savings history and will unlock paid features later" and its info panel says "An account is free and optional ...
+  It will also unlock paid features when they exist." The banned list is price, plan names, discount, subscription and upgrade wording (design 7.4); "free" and "paid features" are not on it. If the owner reads
+  "paid features" as announcing a paid tier before billing is ratified (board rule 3), delete those words from `welcome.js`; the test would still pass.
+- **A flaw in the contract worth a decision:** none found that blocks this lane. The contract's note "a device token gets forbidden_scope on password change" still mentions a route that does not exist (coordinator FYI); the
+  desktop never calls it.
+- **`~/.cheaper` existence (errata section E).** In `cheaper-app/cli/src` and `cli/bin` (43 files mentioning "cheaper"; positive control: the scan found the definition and every use) nothing treats the existence of
+  `~/.cheaper` or `~/.cheaper/account` as "installed" or "first run": the only `existsSync(P.CHEAPER_DIR)` is `uninstall.js:404`, run after a purge to prove it was removed; `install.js:100` and `launch.js:91` create the folder. No
+  `isdir`/`exists` check on a `.cheaper` path was found in the gateway's Python (`assets/gateway/app/*.py`, my grep did not match). The welcome therefore does not change what anything else concludes; it only creates `~/.cheaper/account`
+  a little earlier than before (at the first window instead of after the first gateway start). The desktop itself creates `~/.cheaper` in `writePidFile` and `refreshPeek`.
+
+## What is NOT verified (and what would verify it)
+
+Unverified, in this environment: everything hosted (no account service is deployed; nothing here contacted one); real `safeStorage` on macOS, Windows and Linux (the vault is proved against a real-AES stand-in only; a real
+keychain write was deliberately not exercised, since it creates a keychain item); the whole of `npm test` on the Windows and arm64 Linux release runners (POSIX-only assertions skip themselves and say so on win32,
+but nothing was run there); a signed, packaged build; the dashboard rendering of the bridge view (cheaper-app lane C owns the dashboard gate on `upgradeAvailable`; until it lands, a signed-in dashboard reads `tier`, which the bridge no longer
+supplies, so its Plan row and badge are blank, no Upgrade pill or button shows, and the actions row shows "Manage plan", which only opens the account page; this is read from the dashboard source, not run); that the existing `cheaper:token` and `open:external` IPC handlers have NO sender check (not touched;
+they predate this work and are reachable by any page the window loads: a follow-up for the main-process owner).
+
+### Manual checks before the base constant is filled (blocker list)
+
+1. Real window, Electron 31: the three buttons, Enter and Escape on the welcome in a real window (`npm run smoke:welcome`; see the smoke section for what was and was not run). Repeat once on a packaged build.
+2. `safeStorage`: sign in on macOS (Keychain), Windows (DPAPI) and Linux with a real secret service, and with none (the notice and `persisted:false`); confirm `session.enc` holds ciphertext.
+3. The https-to-loopback redirect after Allow in Chrome, Safari and Firefox (the Worker's page script follows `redirect_url`).
+4. A deep-link launch (macOS `open-url` before ready, Windows second-instance) with a fresh `~/.cheaper`: no welcome, and the next ordinary launch shows it once.
+5. The Windows and arm64 Linux `npm test` steps in `release.yml`.
+
+## Pillars (App Development Mandate)
+
+| Pillar | What this change does | Measured |
+| --- | --- | --- |
+| Speed (UI) | The welcome is a static data page: no network, no gateway wait; the gateway starts before the window; the skip path is the original two calls | unverified: no timing taken |
+| Reliability (UI) | Every way out of the welcome ends in the dashboard path; every state-file, vault or network failure resolves to anonymous; timeouts on every request (8 s, revoke 3 s) | covered by 34 + 13 + 10 tests; no field measurement |
+| Convenience | One prompt, once; Skip is the default focus (Enter and Escape skip); the same account page serves Create and Log in; sync is per device and opt-in; the stored device id keeps history under one device | N/A for prefill: nothing is known before sign-in |
+| Consistency | Splash and error tokens, light and dark as separate contracts with contrast computed per theme (7 pairs each), the existing Account tab and bridge contract | contrast computed from the emitted CSS in the test; no visual diff taken |
+| Speed (service client) | One request per action; sync reads one local route and sends only changed days in requests of at most 50 days | unverified: no latency measured |
+| Reliability (service client) | Bounded timeouts, closed-schema validation both ways, backoff on 429 and 5xx, 401 clears silently, sync never advances its cursor on a partial read | tested with injected faults |
+| Consistency (service client) | Counts only and never combining bases; the vendored contract is pinned by digest; a different account never inherits consent or a cursor | drift and identity tests |
+| Redundancy | The account is on no critical path: with the base empty, the host dead, the keychain absent or the home unusable the app is today's app | G7 blackhole test |

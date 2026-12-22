@@ -104,10 +104,18 @@ const seenIn = (buf, s) => [Buffer.from(s), Buffer.from(Buffer.from(s).toString(
     let firstDevice;
     await scenario({ home, safeStorage, env: Object.assign({ CHEAPER_NO_WELCOME: '1' }, base) }, async (h) => {
       await h.ready(); assert.ok(await dash(h));
-      const a = await h.invoke('account:act', h.dashEvent(), 'signin');
+      // count every server that starts listening from here on: the loopback listener is the only one the app creates
+      const net = require('net'); const origListen = net.Server.prototype.listen; const listens = [];
+      net.Server.prototype.listen = function (...args) { listens.push(args); return origListen.apply(this, args); };
+      let a, b;
+      try {
+        a = await h.invoke('account:act', h.dashEvent(), 'signin');
+        b = await h.invoke('account:act', h.dashEvent(), 'signin');
+        await h.invoke('account:act', h.dashEvent(), 'signin');
+      } finally { net.Server.prototype.listen = origListen; }
       assert.deepStrictEqual(a, { enabled: true, signedIn: false, upgradeAvailable: false, signInPending: {} });
-      const b = await h.invoke('account:act', h.dashEvent(), 'signin');
       assert.deepStrictEqual(b, a, 'a second Sign in reuses the pending one');
+      assert.strictEqual(listens.length, 1, 'ONE listener bound for three Sign in clicks: the pending sign-in is reused, never a second bind');
       assert.strictEqual(h.rec.opened.length, 1, 'one browser open (re-opens are limited to one per 5 s)');
       assert.strictEqual(new URL(h.rec.opened[0]).searchParams.get('screen_hint'), 'login');
       await finishInBrowser(h, home, { email: 'dash@example.com' });

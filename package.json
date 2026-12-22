@@ -24,6 +24,8 @@
     "test:analytics": "node scripts/test-analytics.js",
     "test:features": "node scripts/test-features.js",
     "test:main-analytics": "node scripts/test-main-analytics.js",
+    "mutate:account": "node scripts/mutate-account.js",
+    "smoke:welcome": "electron scripts/smoke-welcome-window.js",
     "test:account": "node scripts/test-account-contract.js && node scripts/test-account-state.js && node scripts/test-account-welcome.js && node scripts/test-account-signin.js && node scripts/test-account-vault.js && node scripts/test-account-skip.js && node scripts/test-account-removal.js && node scripts/test-account-flow.js && node scripts/test-account-sync.js"
   },
   "devDependencies": {

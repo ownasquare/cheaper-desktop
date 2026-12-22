@@ -8,7 +8,7 @@
 //   onDone(r)       called exactly once per started sign-in unless it was cancelled: {ok:true, token, account, deviceId} or
 //                   {ok:false, code} where code is a contract code or denied / expired / network / timeout / bad_response.
 //
-// The PKCE verifier lives in this closure only: it is never returned, logged, stored or put in an IPC payload. The password is typed
+// The PKCE verifier lives in this closure only: it is never returned, logged, stored or put in an IPC payload. The person's credentials are typed
 // on the web pages in the browser and never here.
 
 const pkce = require('./pkce');

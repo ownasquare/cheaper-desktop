@@ -85,9 +85,19 @@ function assertClosed(p) {
     if (!same(d, HISTORY.dayKeys) || !validDay(d.day) || d.scope !== HISTORY.scope || d.scope_key !== HISTORY.scopeKey || !HISTORY.bases.includes(d.basis) || !isInt(d.calls) || !isInt(d.tokens) || !isInt(d.unpriced_calls)) bad('day row');
     if (ids.has(d.day + '|' + d.basis)) bad('duplicate day and basis'); ids.add(d.day + '|' + d.basis);
   }
-  const walk = (o) => { if (Array.isArray(o)) o.forEach(walk); else if (isObj(o)) for (const k of Object.keys(o)) { if (HISTORY.forbiddenKeyFragments.some((f) => k.toLowerCase().includes(f))) bad('key ' + k); walk(o[k]); } };
-  walk(p);
+  const offender = forbiddenKey(p);
+  if (offender) bad('key ' + offender);
   return p;
+}
+// Defence in depth behind the exact-key checks: no key at any depth may contain a forbidden fragment. Returns the first offender or null.
+function forbiddenKey(o) {
+  if (Array.isArray(o)) { for (const x of o) { const k = forbiddenKey(x); if (k) return k; } return null; }
+  if (!isObj(o)) return null;
+  for (const k of Object.keys(o)) {
+    if (HISTORY.forbiddenKeyFragments.some((f) => k.toLowerCase().includes(f))) return k;
+    const inner = forbiddenKey(o[k]); if (inner) return inner;
+  }
+  return null;
 }
 const hashDay = (rows) => crypto.createHash('sha256').update(JSON.stringify(rows)).digest('hex');
 const chunk = (a, n) => { const out = []; for (let i = 0; i < a.length; i += n) out.push(a.slice(i, i + n)); return out; };
@@ -202,4 +212,4 @@ function createSync({ fs, dir, now, timers, client, session, state, gatewayGet, 
   return { syncOnce, start, stop, turnOn, turnOff, uploadEarlier, trayItems, active, cursorFile };
 }
 
-module.exports = { ACC_KEYS, CURSOR, TREND, MAX_DAYS_PER_REQUEST, SIX_HOURS, rowsOf, readTrend, payloadOf, assertClosed, hashDay, localDay, validDay, createSync };
+module.exports = { ACC_KEYS, CURSOR, TREND, MAX_DAYS_PER_REQUEST, SIX_HOURS, rowsOf, readTrend, payloadOf, assertClosed, forbiddenKey, hashDay, localDay, validDay, createSync };
