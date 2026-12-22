@@ -256,8 +256,11 @@ the server totals unchanged (with the doubling negative control); tray rows; and
 
 All plain node (stubbed electron, a local gateway stand-in, a strict fake account service on loopback); run through heavy-run on a remote host at the merged tip
 of `origin/dev` on 2026-12-21: `test-account-contract` 12, `-state` 24, `-welcome` 16, `-signin` 31, `-vault` 12, `-skip` 34, `-removal` 13, `-flow` 10, `-sync` 27 (all
-passed), plus the pre-existing `check-deeplink` (39 checks), `check-workflows`, `test-analytics` (84), `test-features`, `test-main-analytics` (8), `test-gateway-deps` and
-`test-gateway-log` from other lanes, all green. The control for the shared files: `test-main-analytics` at `origin/dev` 11190db before this lane, with no local changes,
+passed), plus the pre-existing `check-deeplink` (39 checks), `check-workflows`, `test-features`, `test-main-analytics` (8), `test-gateway-deps` and `test-gateway-log` from other lanes, all green.
+`test-analytics` passes (86 tests) when `CHEAPER_CLI_DIR` points at the cheaper-app `cli` folder (run on this Mac). On a remote heavy-run host (no `node_modules/cheaper`) it exits 2 after the brand-registry lane's
+merge (`src/analytics.js` now requires `src/brand.js`, which reads `brand_core.js` from the cheaper-app CLI): "the brand registry cannot be read ... link node_modules/cheaper or set CHEAPER_CLI_DIR". That is not caused by
+the account layer: `test-account-removal` runs it in the real tree and in both removal copies and they fail identically (same status, same first line), and the removal test now compares every pre-existing script with
+its own control instead of assuming green. The control for the shared files: `test-main-analytics` at `origin/dev` 11190db before this lane, with no local changes,
 printed "all 6 main.js analytics tests passed" on the same host; it now has 8 (the "no account layer" case is reworded and the seam table and real-view cases added).
 
 The guarantees of design section 10, where each is proved:
