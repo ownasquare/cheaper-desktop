@@ -50,7 +50,8 @@ let state = { dir: null, registryPath: null, etag: null, error: 'not loaded', co
 function load(dir) {
   const next = { dir: dir || null, registryPath: null, etag: null, error: null, core: null };
   try {
-    const app = path.join(String(dir), 'assets', 'gateway', 'app');
+    // absolute, so require() reads it as a file path and never as a package name
+    const app = path.join(path.resolve(String(dir)), 'assets', 'gateway', 'app');
     next.registryPath = path.join(app, 'brand_registry.json');
     const core = require(path.join(app, 'brand_core.js'));
     const reg = JSON.parse(fs.readFileSync(next.registryPath, 'utf8'));

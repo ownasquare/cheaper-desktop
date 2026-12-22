@@ -86,6 +86,23 @@ the edit to have landed, and require the named check to go red:
 `assets/gateway/app/brand_core.js`, `brand_registry.json`, `brand.py`) are covered; `verify-bundle-coverage` proves it for each file by
 flipping a byte in a scratch copy and seeing the hash move, with a `__pycache__` control that does not move it.
 
+## What was run (2026-12-21, through heavy-run)
+
+Run on `fmp-2022-1` (the local gate held this Mac's queue for 25 minutes at load 37 to 90, over the limit of 28), against a byte-identical
+copy (`cmp`) of the brand subset of the cheaper-app cli (`src/freshness.js`, `src/paths.js`, `src/brand.js`, `src/brand/registry.json`,
+`src/peek/marks*.js`, `assets/gateway/app/brand_core.js`, `brand_registry.json`, `brand.py`; cheaper-app at `e6a61d74`, registry etag
+`b3fce26ac59e`) staged beside the tests, because a remote host cannot read the cheaper-app folder. Results read from the output:
+
+* `node scripts/test-brand.js`: 11 of 11 checks passed (contrast: 28 pairs, lowest 7.10:1 dark and 3.49:1 light), then all 20 mutation controls
+  turned their named check red; exit 0.
+* `test-analytics.js` 86 passed, `test-main-analytics.js` 8 passed, `check-deeplink.js` 32 passed, `test-features.js`, `test-gateway-deps.js`,
+  `test-gateway-log.js`, `test-account-welcome.js` 16 passed, `test-account-skip.js` 34 passed, `test-account-removal.js` 13 passed, `check-workflows.js` OK.
+* A first run of `test-account-removal.js` and `check-workflows.js` failed in a sparse worktree without `.github/`: `check-workflows: found no
+  workflow files ... a pass here would be vacuous`. Adding `.github` to the sparse checkout and rerunning the same two scripts made both pass, so the
+  cause is the missing folder in that tree, not this change.
+* Not run: `test-account-contract.js`, `test-account-state.js`, `test-account-signin.js`, `test-account-vault.js` (judged not to reach the files changed
+  here; that is an inference from their names and imports, not a run). Not run against the live cheaper-app folder on this Mac (queue never opened).
+
 ## Not verified, and follow-ups
 
 * **No real Electron window was run, and the two pages were not rendered in a browser** (the browser pane refuses `data:` URLs).

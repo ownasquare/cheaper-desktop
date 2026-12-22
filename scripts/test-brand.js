@@ -41,7 +41,7 @@ const { loadMain, startGateway } = require('./lib/main-harness');
 
 const R = path.resolve(__dirname, '..');
 const realBrand = require(path.join(R, 'src', 'brand.js'));
-const CLI = process.env.CHEAPER_CLI_DIR || realBrand.cliDir({ root: R });
+const CLI = path.resolve(process.env.CHEAPER_CLI_DIR || realBrand.cliDir({ root: R }));
 const REG_PATH = path.join(CLI, 'assets', 'gateway', 'app', 'brand_registry.json');
 const CORE_PATH = path.join(CLI, 'assets', 'gateway', 'app', 'brand_core.js');
 
