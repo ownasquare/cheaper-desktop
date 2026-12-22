@@ -32,6 +32,28 @@ the server; the client sends only the stored non-secret `device.id` and the `pla
 | `src/account/contract.js` | run-time constants and the customer-safe sentence for every contract error code |
 | `scripts/test-account-contract.js` | the drift test and the message table test (12 cases) |
 
+## Base, kill switches and the state file (trio 2a)
+
+`src/account/config.js`: `PACKAGED_BASE = ''` (S10). `resolveBase({env, isPackaged})` returns `https://account.cheaper.app` or an
+`http://127.0.0.1:<port>` / `http://localhost:<port>` loopback origin and nothing else; every other string (userinfo, path, query,
+fragment, another host or port, another case, a non-string) resolves to `''`. A packaged build ignores `CHEAPER_ACCOUNT_BASE`
+entirely (errata A3). `CHEAPER_ACCOUNT=0` and the file `~/.cheaper/account/disabled` turn the layer off; `CHEAPER_NO_WELCOME=1`
+bypasses only the first screen.
+
+`src/account/state.js` keeps `~/.cheaper/account/state.json` (directory 0700, file 0600, temp file then rename). Shape: `v`, `welcome`
+(`shownAt`, `outcome`), `account` (opaque `id`, non-secret `deviceId`), `sync` (consent, bound to the opaque account id). No email, no
+token. `decideWelcome()` implements the table of design 7.3: the welcome is asked only when the file was absent, the directory was
+writable, `shownAt` was written and the READ-BACK returned what was written; a present file, a corrupt or wrong-shape file, an unknown
+version, any other read error, a failed write or a mismatching read-back all mean no welcome, and a corrupt file is never repaired
+(S5: unknown is silent). `mutate()` creates an absent file already marked shown (an account made from the dashboard needs no welcome
+afterwards) and refuses to touch a corrupt one. The first recorded outcome wins; signing in is always recorded.
+
+Tests: `scripts/test-account-state.js` (24 cases, G1 for the state-file rows plus the config rules): absent/ask with write-then-read order,
+second launch, every outcome, corrupt/truncated/empty/wrong-shape bodies (10 listed, never repaired), EACCES/EIO/EISDIR/EPERM reads,
+EROFS/ENOSPC/EACCES writes with no temp file left, a plain file where the directory should be, a read-back mismatch, a really read-only
+directory (skipped on win32 and as root), modes 0600/0700 (POSIX only, skipped on win32), atomic rename, no email or token in the file,
+a corrupt file is never mutated, base resolution (packaged ignores the override, 20 hostile overrides are empty, 5 accepted shapes).
+
 ## Tests
 
 `node scripts/test-account-contract.js` (plain node, no Electron): pin, pin can fail, non-empty companion, no billing key, regexes and
