@@ -106,9 +106,10 @@
    "held_total": 0,
    "identical": false,
    "kill_switch": false,
-   "note": "A profile never overrides a setting you made yourself, a setting in the environment, or the kill switch. Choosing another profile releases what the previous one switched on. 138 features are not classified yet; profiles leave them alone.",
+   "note": "A profile never overrides a setting you made yourself, a setting in the environment, or the kill switch. Choosing another profile releases what the previous one switched on. Profiles control gateway features only: features that change which model answers (routing) and anything outside the gateway are not part of them. A feature switched on here acts only on requests it can act on: today Anthropic requests, and some also need a session id or a request header. x-cheaper-layers-off turns layers off for one request. 138 features are not classified yet; profiles leave them alone.",
    "options": [
     {
+     "capped_total": 0,
      "caption": "Least added delay and fewest steps",
      "detail": "Switches on only features that cut delay or steps, and only after they have been measured on real traffic. No available feature cuts agent steps yet. 1 feature would qualify once measured on real traffic.",
      "id": "speed",
@@ -125,6 +126,7 @@
      "waiting_total": 1
     },
     {
+     "capped_total": 0,
      "caption": "Measured savings, nothing risky",
      "detail": "Switches on what has been measured on real traffic and cannot hurt answers, plus low-risk features that have the same proof.",
      "id": "balanced",
@@ -140,6 +142,7 @@
      "waiting_total": 0
     },
     {
+     "capped_total": 0,
      "caption": "Never changes what the model sees",
      "detail": "Switches on only features that never change what the model sees, and only after they have been measured on real traffic. Anything that rewrites your text stays off.",
      "id": "quality",
@@ -162,11 +165,19 @@
     "change": 0,
     "remove": 0
    },
+   "registry": {
+    "not_wired": 19,
+    "restart_only": 4,
+    "total": 351,
+    "wired": 332
+   },
    "selected": {
     "applied_at": 1766400000,
     "id": "quality",
     "source": "chosen"
    },
+   "skipped": [],
+   "skipped_total": 0,
    "status": {
     "action": null,
     "kind": "exact",
@@ -302,9 +313,10 @@
    "held_total": 1,
    "identical": false,
    "kill_switch": false,
-   "note": "A profile never overrides a setting you made yourself, a setting in the environment, or the kill switch. Choosing another profile releases what the previous one switched on. 138 features are not classified yet; profiles leave them alone.",
+   "note": "A profile never overrides a setting you made yourself, a setting in the environment, or the kill switch. Choosing another profile releases what the previous one switched on. Profiles control gateway features only: features that change which model answers (routing) and anything outside the gateway are not part of them. A feature switched on here acts only on requests it can act on: today Anthropic requests, and some also need a session id or a request header. x-cheaper-layers-off turns layers off for one request. 138 features are not classified yet; profiles leave them alone.",
    "options": [
     {
+     "capped_total": 0,
      "caption": "Least added delay and fewest steps",
      "detail": "Switches on only features that cut delay or steps, and only after they have been measured on real traffic. No available feature cuts agent steps yet. 1 feature would qualify once measured on real traffic.",
      "id": "speed",
@@ -321,6 +333,7 @@
      "waiting_total": 1
     },
     {
+     "capped_total": 0,
      "caption": "Measured savings, nothing risky",
      "detail": "Switches on what has been measured on real traffic and cannot hurt answers, plus low-risk features that have the same proof.",
      "id": "balanced",
@@ -336,6 +349,7 @@
      "waiting_total": 0
     },
     {
+     "capped_total": 0,
      "caption": "Never changes what the model sees",
      "detail": "Switches on only features that never change what the model sees, and only after they have been measured on real traffic. Anything that rewrites your text stays off.",
      "id": "quality",
@@ -365,11 +379,19 @@
     "change": 0,
     "remove": 0
    },
+   "registry": {
+    "not_wired": 19,
+    "restart_only": 4,
+    "total": 351,
+    "wired": 332
+   },
    "selected": {
     "applied_at": 1766400000,
     "id": "quality",
     "source": "chosen"
    },
+   "skipped": [],
+   "skipped_total": 0,
    "status": {
     "action": null,
     "kind": "custom",
@@ -498,9 +520,10 @@
    "held_total": 0,
    "identical": false,
    "kill_switch": false,
-   "note": "A profile never overrides a setting you made yourself, a setting in the environment, or the kill switch. Choosing another profile releases what the previous one switched on. 138 features are not classified yet; profiles leave them alone.",
+   "note": "A profile never overrides a setting you made yourself, a setting in the environment, or the kill switch. Choosing another profile releases what the previous one switched on. Profiles control gateway features only: features that change which model answers (routing) and anything outside the gateway are not part of them. A feature switched on here acts only on requests it can act on: today Anthropic requests, and some also need a session id or a request header. x-cheaper-layers-off turns layers off for one request. 138 features are not classified yet; profiles leave them alone.",
    "options": [
     {
+     "capped_total": 0,
      "caption": "Least added delay and fewest steps",
      "detail": "Switches on only features that cut delay or steps, and only after they have been measured on real traffic. No available feature cuts agent steps yet. 1 feature would qualify once measured on real traffic.",
      "id": "speed",
@@ -517,6 +540,7 @@
      "waiting_total": 1
     },
     {
+     "capped_total": 0,
      "caption": "Measured savings, nothing risky",
      "detail": "Switches on what has been measured on real traffic and cannot hurt answers, plus low-risk features that have the same proof.",
      "id": "balanced",
@@ -532,6 +556,7 @@
      "waiting_total": 0
     },
     {
+     "capped_total": 0,
      "caption": "Never changes what the model sees",
      "detail": "Switches on only features that never change what the model sees, and only after they have been measured on real traffic. Anything that rewrites your text stays off.",
      "id": "quality",
@@ -554,11 +579,19 @@
     "change": 0,
     "remove": 0
    },
+   "registry": {
+    "not_wired": 19,
+    "restart_only": 4,
+    "total": 351,
+    "wired": 332
+   },
    "selected": {
     "applied_at": null,
     "id": "balanced",
     "source": "default"
    },
+   "skipped": [],
+   "skipped_total": 0,
    "status": {
     "action": {
      "kind": "apply",
@@ -691,9 +724,10 @@
    "held_total": 0,
    "identical": false,
    "kill_switch": true,
-   "note": "A profile never overrides a setting you made yourself, a setting in the environment, or the kill switch. Choosing another profile releases what the previous one switched on. 138 features are not classified yet; profiles leave them alone.",
+   "note": "A profile never overrides a setting you made yourself, a setting in the environment, or the kill switch. Choosing another profile releases what the previous one switched on. Profiles control gateway features only: features that change which model answers (routing) and anything outside the gateway are not part of them. A feature switched on here acts only on requests it can act on: today Anthropic requests, and some also need a session id or a request header. x-cheaper-layers-off turns layers off for one request. 138 features are not classified yet; profiles leave them alone.",
    "options": [
     {
+     "capped_total": 0,
      "caption": "Least added delay and fewest steps",
      "detail": "Switches on only features that cut delay or steps, and only after they have been measured on real traffic. No available feature cuts agent steps yet. 1 feature would qualify once measured on real traffic.",
      "id": "speed",
@@ -710,6 +744,7 @@
      "waiting_total": 1
     },
     {
+     "capped_total": 0,
      "caption": "Measured savings, nothing risky",
      "detail": "Switches on what has been measured on real traffic and cannot hurt answers, plus low-risk features that have the same proof.",
      "id": "balanced",
@@ -725,6 +760,7 @@
      "waiting_total": 0
     },
     {
+     "capped_total": 0,
      "caption": "Never changes what the model sees",
      "detail": "Switches on only features that never change what the model sees, and only after they have been measured on real traffic. Anything that rewrites your text stays off.",
      "id": "quality",
@@ -747,11 +783,19 @@
     "change": 0,
     "remove": 0
    },
+   "registry": {
+    "not_wired": 19,
+    "restart_only": 4,
+    "total": 351,
+    "wired": 332
+   },
    "selected": {
     "applied_at": 1766400000,
     "id": "quality",
     "source": "chosen"
    },
+   "skipped": [],
+   "skipped_total": 0,
    "status": {
     "action": null,
     "kind": "paused",
@@ -880,9 +924,10 @@
    "held_total": 0,
    "identical": true,
    "kill_switch": false,
-   "note": "Today all three profiles switch the same features: none has been measured on real traffic. A profile never overrides a setting you made yourself, a setting in the environment, or the kill switch. Choosing another profile releases what the previous one switched on. 138 features are not classified yet; profiles leave them alone.",
+   "note": "Today all three profiles switch the same features: none has been measured on real traffic. A profile never overrides a setting you made yourself, a setting in the environment, or the kill switch. Choosing another profile releases what the previous one switched on. Profiles control gateway features only: features that change which model answers (routing) and anything outside the gateway are not part of them. A feature switched on here acts only on requests it can act on: today Anthropic requests, and some also need a session id or a request header. x-cheaper-layers-off turns layers off for one request. 138 features are not classified yet; profiles leave them alone.",
    "options": [
     {
+     "capped_total": 0,
      "caption": "Least added delay and fewest steps",
      "detail": "Switches on only features that cut delay or steps, and only after they have been measured on real traffic. No available feature cuts agent steps yet. 2 features would qualify once measured on real traffic.",
      "id": "speed",
@@ -898,6 +943,7 @@
      "waiting_total": 2
     },
     {
+     "capped_total": 0,
      "caption": "Measured savings, nothing risky",
      "detail": "Switches on what has been measured on real traffic and cannot hurt answers, plus low-risk features that have the same proof. 2 features would qualify once measured on real traffic.",
      "id": "balanced",
@@ -913,6 +959,7 @@
      "waiting_total": 2
     },
     {
+     "capped_total": 0,
      "caption": "Never changes what the model sees",
      "detail": "Switches on only features that never change what the model sees, and only after they have been measured on real traffic. Anything that rewrites your text stays off. 2 features would qualify once measured on real traffic.",
      "id": "quality",
@@ -935,11 +982,19 @@
     "change": 0,
     "remove": 0
    },
+   "registry": {
+    "not_wired": 19,
+    "restart_only": 4,
+    "total": 351,
+    "wired": 332
+   },
    "selected": {
     "applied_at": null,
     "id": "balanced",
     "source": "default"
    },
+   "skipped": [],
+   "skipped_total": 0,
    "status": {
     "action": null,
     "kind": "default",
