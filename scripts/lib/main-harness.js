@@ -8,6 +8,7 @@
 //   argv        extra process.argv entries (a cheaper:// link for a cold start)
 //   accountWrap (deps) => deps: injected into src/account's create() (timers, timeouts, now, fs ...)
 //   safeStorage / dialog   what the electron stub exposes
+//   autoUpdater            the electron-updater stub (default: does nothing)
 //   cheaperIsFile          make ~/.cheaper a plain file (an unusable home), for the blackhole test
 
 const fs = require('fs');
@@ -89,7 +90,7 @@ async function loadMain(o) {
     safeStorage: o.safeStorage, net: { request: (...a) => { rec.electronNet.push(a); throw new Error('electron net must not be used'); } },
     session: { defaultSession: { fetch: (...a) => { rec.electronNet.push(a); throw new Error('electron session must not be used'); } } },
   };
-  const stubs = { electron, 'electron-updater': { autoUpdater: { on() {}, checkForUpdates: async () => {} } },
+  const stubs = { electron, 'electron-updater': { autoUpdater: o.autoUpdater || { on() {}, checkForUpdates: async () => {} } },
     child_process: { spawn: (...a) => { rec.events.push(['spawn', a[1] && a[1][0]]); return fakeChild(); }, spawnSync: () => ({ status: 0 }) } };
   const origLoad = Module._load;
   Module._load = function (request, parent, ...rest) {

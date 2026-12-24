@@ -14,6 +14,8 @@ const { spawn, spawnSync } = require('child_process');
 // (npm start / electron .) there is no packaged resources dir and no
 // app-update.yml, so every autoUpdater call below is gated on app.isPackaged.
 const { autoUpdater } = require('electron-updater');
+// No lasting install id on the update check (docs/privacy/2026-12-24-update-check-id.md).
+const { anonymizeUpdater } = require('./src/updater-privacy');
 // Savings-analytics view-models (Workstream 7): fetch /analytics/v1, validate, cache.
 const analytics = require('./src/analytics');
 // Feature toggles: the gateway's GET/PUT /api/v1/features, validated and cached in src/features.js.
@@ -540,6 +542,7 @@ function setUpdateState(status, extra) { updateState = { status, ...(extra || {}
 
 function initAutoUpdater() {
   if (!app.isPackaged) return; // no app-update.yml outside a real build; checkForUpdates() would just throw
+  anonymizeUpdater(autoUpdater, app.getPath('userData')); // before the first check
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.on('checking-for-update', () => setUpdateState('checking'));
