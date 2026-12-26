@@ -1,5 +1,7 @@
 # Desktop brand: the splash and error pages and the family and harness names come from the registry
 
+> **2026-12-26 (spec 009, T041):** the `renderer/` folder this page describes was never loaded by any window and has been deleted, together with the tests that only tested it. The main-process halves (`src/analytics.js`, `src/features.js`, their IPC handlers and the preload bridge) are unchanged and still tested. Read the page-side parts below as history. See `docs/desktop/2026-12-26-renderer-removed.md`.
+
 Written 2026-12-21 (branch `wt/brand-logos`). This is the cheaper-desktop part of the Cheaper brand registry
 (`docs/branding/2026-12-21-brand-registry.md` in cheaper-app, design sections 9.2 and 10 gate G13). Files:
 `src/brand.js` (new), `main.js`, `src/analytics.js`, `scripts/test-brand.js` (new), `scripts/test-analytics.js`, `package.json`.
@@ -77,7 +79,7 @@ the edit to have landed, and require the named check to go red:
 | `peekview-key` | M12 key derived from the label again |
 | `labels-equal-registry` | M13 `familyInfo` ignores the registry, M14 `peekView` prints the CLI label |
 | `verify-bundle-coverage` | M15 drop `assets/gateway` from `verify-bundle.js` |
-| `renderer-not-loaded` | M16 `main.js` loads `renderer/index.html` |
+| `window-loads-dashboard-only` | M16 a `loadFile` call is planted in `main.js` (was `renderer-not-loaded`) |
 | `main-wiring` | M17 inline splash in main.js, M18 splash removed from the trusted Set |
 | `registry-bundle` | C1 registry path missing (exit non-zero naming the path), C2 `brand_core.js` changed after the registry was generated |
 

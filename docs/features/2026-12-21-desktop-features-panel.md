@@ -1,5 +1,7 @@
 # Desktop Features panel: one switch per token-saving feature and layer
 
+> **2026-12-26 (spec 009, T041):** the `renderer/` folder this page describes was never loaded by any window and has been deleted, together with the tests that only tested it. The main-process halves (`src/analytics.js`, `src/features.js`, their IPC handlers and the preload bridge) are unchanged and still tested. Read the page-side parts below as history. See `docs/desktop/2026-12-26-renderer-removed.md`.
+
 Written 2026-12-21 by the all-layers orchestrator thread. Files: `src/features.js` (main process), `renderer/features.js` and
 `renderer/features.css` (panel), `main.js` (two IPC handlers and `gatewayPutJson`), `preload.js` (the `features` and `setFeature`
 bridge), `renderer/index.html` (the section), `scripts/test-features.js` (plain-node tests, `npm run test:features`).

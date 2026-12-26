@@ -52,7 +52,6 @@
     "files": [
       "main.js",
       "preload.js",
-      "renderer/**",
       "src/**",
       "assets/**"
     ],

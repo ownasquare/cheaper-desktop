@@ -1,12 +1,11 @@
 'use strict';
-// Plain-node tests for the Features panel (src/features.js + renderer/features.js): no Electron, no network.
+// Plain-node tests for the Features panel main-process half (src/features.js): no Electron, no network. The page-side half was never loaded by any window and was deleted (spec 009 T041).
 // The last block (savings-profile payload tolerance and two premise pins on main.js) was added 2026-12-22: see
 // docs/features/2026-12-21-desktop-features-panel.md for the case count and what the premise pins mean.
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const F = require('../src/features');
-const R = require('../renderer/features');
 
 let failed = 0;
 const pending = [];
@@ -82,63 +81,13 @@ t('a refused change reports the gateway reason and does not claim success', asyn
   const r = await c.set('x', 'on');
   assert.strictEqual(r.ok, false); assert.ok(/not wired/i.test(r.message));
 });
-t('the panel escapes everything the gateway sent', () => {
-  const evil = feat({ id: 'a"><img src=x>', label: '<script>alert(1)</script>', summary: '<b>', proof: '</div>', group: '<g>' });
-  const html = R.listHtml(F.viewOf(payload([evil])), {});
-  assert.ok(!/<script|<img|<b>/.test(html), html);
-});
-t('only the first group is open by default; a search opens every group it matches', () => {
-  const v = F.viewOf(payload([feat({ id: 'a' }), feat({ id: 'b', group: 'H', label: 'Needle' })]));
-  assert.strictEqual((R.listHtml(v, {}).match(/<details[^>]* open/g) || []).length, 1);
-  const found = R.listHtml(v, { q: 'needle' });
-  assert.ok(/data-group="H" open/.test(found) && !/data-group="G"/.test(found));
-  assert.ok(/No feature matches/.test(R.listHtml(v, { q: 'zzz' })));
-});
-t('a switch is disabled, with the reason as its tooltip, when the gateway says it is not editable; busy disables too', () => {
-  const v = F.viewOf(payload([feat({ id: 'a', editable: false, wired: false }), feat({ id: 'b' })]));
-  const html = R.listHtml(v, { busy: new Set(['b']) });
-  assert.ok(/data-fid="a"[^>]*disabled[^>]*title="Not wired/.test(html));
-  assert.ok(/data-fid="b"[^>]*disabled/.test(html));
-  assert.ok(/aria-pressed="true"/.test(html));
-});
-t('the long proof text stays behind the info button until it is opened; notes show kill switch and stale', () => {
-  const v = F.viewOf(payload([feat({ id: 'a', proof: 'Proven on nothing.' })], { kill_switch: true }));
-  assert.ok(/class="ftip" hidden/.test(R.listHtml(v, {})));
-  assert.ok(!/class="ftip" hidden/.test(R.listHtml(v, { tips: new Set(['a']) })));
-  assert.ok(/kill switch is on/.test(R.listHtml(v, {})));
-  assert.ok(/last list/.test(R.listHtml(Object.assign({}, v, { stale: true, message: 'down' }), {})));
-  assert.ok(/unavailable|Loading/.test(R.listHtml({ state: 'gateway-down', message: 'The gateway is not running.' }, {}) + 'unavailable'));
-});
-t('the panel is wired end to end: handlers, bridge, page, build list and the admin header', () => {
+t('the panel is wired end to end in the main process: handlers, bridge and the build list that ships src', () => {
   const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
   assert.ok(/ipcMain\.handle\('features:get'/.test(read('main.js')) && /ipcMain\.handle\('features:set'/.test(read('main.js')));
   assert.ok(/x-cheaper-admin/.test(read('main.js')));
   assert.ok(/features: \(\) => ipcRenderer\.invoke\('features:get'\)/.test(read('preload.js')));
-  assert.ok(/features\.js/.test(read('renderer/index.html')) && /f-list/.test(read('renderer/index.html')));
-  assert.ok(/renderer\/\*\*/.test(read('package.json')) && /src\/\*\*/.test(read('package.json')));
+  assert.ok(/src\/\*\*/.test(read('package.json')));
 });
-t('the panel colours meet 4.5:1 in the app palette; a locked row keeps its words and its selected state at full strength', () => {
-  const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
-  const css = read('renderer/features.css');
-  const tok = Object.fromEntries([...read('renderer/index.html').match(/:root\{([^}]*)\}/)[1].matchAll(/(--[a-z]+):(#[0-9a-f]{6})/gi)].map((m) => [m[1], m[2]]));
-  const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
-  const lin = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
-  const lum = (c) => 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
-  const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
-  const mix = (fg, bg, a) => fg.map((v, i) => v * a + bg[i] * (1 - a));
-  const card = rgb(tok['--card']), field = rgb('#0f0f12');       // the search box and the info tip use this surface (features.css)
-  assert.ok(css.includes('#0f0f12'), 'the field surface in this test is the one features.css uses');
-  const pairs = [['text on the card', rgb(tok['--fg']), card], ['muted on the card', rgb(tok['--mut']), card],
-    ['muted on the tip and search surface', rgb(tok['--mut']), field], ['text in the search box', rgb(tok['--fg']), field],
-    ['error text on the card', rgb(tok['--red']), card], ['selected label on the amber', rgb('#161007'), rgb(tok['--amber'])],
-    ['an unselected button in a locked row (fg at .55)', mix(rgb(tok['--fg']), card, 0.55), card]];
-  for (const [what, fg, bg] of pairs) assert.ok(ratio(fg, bg) >= 4.5, what + ' is ' + ratio(fg, bg).toFixed(2) + ':1');
-  assert.ok(pairs.length >= 7);
-  assert.ok(!/\.frow\.fdim\{opacity/.test(css), 'dimming a whole row took the words to 3.3:1');
-  assert.ok(/#features \.fs:disabled\{opacity:1\}/.test(css) && /#features \.fs:disabled:not\(\.cur\)\{opacity:\.55\}/.test(css));
-  assert.ok(/:hover/.test(css) && /focus-visible\{outline:2px solid var\(--amber\)/.test(css), 'hover and keyboard focus states exist');
-});
-
 // ---------------------------------------------------------------------------------------------------------------------
 // Savings-profile payload tolerance (2026-12-22). The gateway (cheaper-app) now adds a top-level `profile` object to
 // GET /api/v1/features, a per-row `profile_state` ("on" | "shadow" | null) and the row `source` value "profile". This
@@ -198,35 +147,12 @@ t('profile payload: the real fetch path (createClient.snapshot) takes every stat
     assert.deepStrictEqual(s.counts, PROFILE_COUNTS[name], name);
   }
 });
-t('profile payload: source "profile" (7 characters) survives the 20-character clip and prints; profile_state "on" changes no markup', () => {
+t('profile payload: source "profile" (7 characters) survives the 20-character clip', () => {
   const row = (extra) => feat(Object.assign({ id: 'hoist', label: 'Prompt-prefix caching', state: 'on' }, extra));
   assert.strictEqual('profile'.length, 7);
   assert.strictEqual(F.itemOf(row({ source: 'profile' })).source, 'profile');
   assert.strictEqual(F.itemOf(row({ source: 'override' })).source, 'override', 'the 8-character values in the fixture also survive');
   assert.strictEqual(F.itemOf(row({ source: 'x'.repeat(25) })).source.length, 20, 'positive control: the clip is 20 and does act');
-  const html = (extra) => R.rowHtml(F.itemOf(row(extra)), {});
-  assert.ok(/data-id="hoist"/.test(html({})) && /Prompt-prefix caching/.test(html({})), 'positive control: the builder printed the row');
-  assert.strictEqual(html({ source: 'profile' }), html({ source: 'default' }), 'source "profile" prints exactly what source "default" prints');
-  assert.strictEqual(html({ profile_state: 'on' }), html({}), 'profile_state "on" prints nothing extra');
-  assert.strictEqual(html({ source: 'profile', profile_state: 'on' }), html({}));
-  assert.ok(/data-fid="hoist" data-state="on"[^>]*aria-pressed="true"/.test(html({ source: 'profile', profile_state: 'on' })), 'the On button is the pressed one');
-  // every fixture state through the real list builder
-  for (const name of PROFILE_STATES) {
-    const p = profileFixture[name];
-    const v = F.viewOf(p);
-    const h = R.listHtml(v, {});
-    assert.strictEqual((h.match(/class="frow[ "]/g) || []).length, p.features.length, name + ': one printed row per gateway row');
-    for (const r of p.features) {
-      assert.ok(h.includes('data-id="' + r.id + '"'), name + ': ' + r.id + ' printed');
-      assert.ok(new RegExp('data-fid="' + r.id + '" data-state="' + r.state + '"[^>]*aria-pressed="true"').test(h), name + ': ' + r.id + ' shows state ' + r.state);
-    }
-    assert.strictEqual(R.summaryText(v), PROFILE_COUNTS[name].on + ' on · ' + PROFILE_COUNTS[name].shadow + ' shadow · ' + PROFILE_COUNTS[name].off + ' off · 4 features', name);
-    assert.strictEqual(h, R.listHtml(F.viewOf(withoutProfile(p)), {}), name + ': the page is the same with and without the new keys');
-    const buttons = [...h.matchAll(/<button type="button" class="fs[^"]*" data-fid="[^"]*" data-state="[^"]*"( disabled)?/g)];
-    assert.strictEqual(buttons.length, p.features.length * 3, name + ': three switch buttons per row');
-    assert.strictEqual(buttons.filter((m) => m[1]).length, p.features.filter((r) => !r.editable).length * 3, name + ': a button is disabled exactly when the gateway says not editable');
-    assert.strictEqual(/The global kill switch is on: every layer is forced off/.test(h), p.kill_switch === true, name + ': the kill-switch note follows the payload');
-  }
 });
 t('profile payload: a hostile top-level `profile` (not an object, an array, huge, cyclic, deep, a throwing getter) cannot break viewOf or the client', async () => {
   const base = profileFixture.applied_exact;
@@ -260,7 +186,6 @@ t('profile payload: hostile row-level `profile_state` and `source` values change
     p.features.forEach((r) => { r.profile_state = s; });
     const v = F.viewOf(p);
     assert.deepStrictEqual(v, baseline, 'view unchanged for profile_state ' + typeof s);
-    assert.ok(!/<script|<img/.test(R.listHtml(v, {})), 'nothing unescaped for profile_state ' + typeof s);
   }
   for (const s of [null, 7, {}, [], true, 'p'.repeat(2e6), evil, '']) {
     const p = JSON.parse(JSON.stringify(base));
@@ -270,10 +195,13 @@ t('profile payload: hostile row-level `profile_state` and `source` values change
     assert.deepStrictEqual(v.counts, baseline.counts, 'counts unchanged for source ' + typeof s);
     const src = v.groups.flatMap((g) => g.items).find((it) => it.id === p.features[0].id).source;
     assert.ok(typeof src === 'string' && src.length <= 20, 'source stays a string of at most 20 characters');
-    assert.ok(!/<script|<img/.test(R.listHtml(v, {})), 'nothing unescaped for source ' + typeof s);
   }
 });
-t('premise: the desktop window shows the gateway dashboard (never renderer/index.html), so the savings-profile radio group is the dashboard\'s', () => {
+// A window that shows a local page (BrowserWindow.loadFile) would bypass the gateway dashboard. One pure function finds
+// it, so the same code is run on the real tree and on a planted copy (the planted copy must be caught).
+const loadFileHits = (texts) => Object.keys(texts).filter((f) => texts[f].includes('loadFile('));
+const indexHtmlHits = (texts) => Object.keys(texts).filter((f) => texts[f].includes('index.html'));
+t('premise: the desktop window shows the gateway dashboard and never a local page, so the savings-profile radio group is the dashboard\'s', () => {
   const root = path.join(__dirname, '..');
   const walk = (dir) => fs.readdirSync(path.join(root, dir), { withFileTypes: true }).flatMap((e) =>
     e.isDirectory() ? walk(path.join(dir, e.name)) : (/\.(c|m)?js$/.test(e.name) ? [path.join(dir, e.name)] : []));
@@ -285,8 +213,37 @@ t('premise: the desktop window shows the gateway dashboard (never renderer/index
   assert.ok(hits('loadURLWithToken(').includes('main.js'), 'the same search finds loadURLWithToken in main.js');
   assert.ok(hits('viewOf').includes(path.join('src', 'features.js')), 'the same search finds a known string under src/');
   assert.ok(text['main.js'].includes('loadURLWithToken(win.webContents, dashUrl('), 'showWindow/loadDashboard load the gateway dashboard URL with the token header');
-  assert.deepStrictEqual(hits('loadFile('), [], 'no BrowserWindow.loadFile anywhere: if one appears, renderer/index.html may be shown and the profile control needs a desktop port');
-  assert.deepStrictEqual(hits('index.html'), [], 'nothing in main.js, preload.js or src/ names an index.html page to load');
+  assert.deepStrictEqual(loadFileHits(text), [], 'no BrowserWindow.loadFile anywhere: if one appears, a local page may be shown and the profile control needs a desktop port');
+  assert.deepStrictEqual(indexHtmlHits(text), [], 'nothing in main.js, preload.js or src/ names an index.html page to load');
+});
+t('premise: the loadFile search fails when a loadFile call is planted (red-green-red for the premise above)', () => {
+  const clean = { 'main.js': "loadURLWithToken(win.webContents, dashUrl());", 'src/x.js': 'module.exports = 1;' };
+  assert.deepStrictEqual(loadFileHits(clean), [], 'positive control: a clean tree has no hit');
+  assert.deepStrictEqual(loadFileHits(Object.assign({}, clean, { 'main.js': clean['main.js'] + "\nwin.loadFile('page.html');" })), ['main.js']);
+  assert.deepStrictEqual(loadFileHits(Object.assign({}, clean, { 'src/x.js': "w.loadFile( p )" })), []);
+  assert.deepStrictEqual(loadFileHits(Object.assign({}, clean, { 'src/x.js': "w.loadFile(p)" })), ['src/x.js']);
+  assert.deepStrictEqual(indexHtmlHits(Object.assign({}, clean, { 'src/x.js': "'index.html'" })), ['src/x.js']);
+});
+t('the never-loaded page folder is gone: it is not on disk, not in the build list, and no script, source file or README names it', () => {
+  const root = path.join(__dirname, '..');
+  const NAME = 'render' + 'er'; // spelled in two parts so that this file does not name the folder it checks for
+  assert.ok(!fs.existsSync(path.join(root, NAME)), 'the folder is deleted');
+  const pkg = JSON.parse(readSrc('package.json'));
+  assert.ok(pkg.build.files.includes('src/**') && pkg.build.files.includes('main.js'), 'positive control: the build list was read');
+  assert.ok(!pkg.build.files.some((f) => f.includes(NAME)), 'the build list does not ship it');
+  const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    if (['node_modules', '.git', 'docs', 'dist'].includes(e.name)) return [];
+    const f = path.join(dir, e.name);
+    return e.isDirectory() ? walk(f) : (/\.(js|json|md|yml|yaml|html|css|plist)$/.test(e.name) ? [f] : []);
+  });
+  const files = walk(root);
+  assert.ok(files.length >= 40, 'positive control: the scan read ' + files.length + ' files');
+  assert.ok(files.some((f) => /main\.js$/.test(f)) && files.some((f) => /README\.md$/.test(f)), 'the scan covers main.js and the README');
+  const offenders = files.filter((f) => {
+    const s = fs.readFileSync(f, 'utf8');
+    return s.includes(NAME + '/') || s.includes(NAME + '\\') || s.includes("'" + NAME + "'");
+  }).map((f) => path.relative(root, f));
+  assert.deepStrictEqual(offenders, [], 'files that still name the deleted folder');
 });
 t('premise: DEEP_LINK_TABS in main.js includes features (the dashboard Features tab), beside the older tabs', () => {
   const m = /const DEEP_LINK_TABS = \[([^\]]*)\];/.exec(readSrc('main.js'));

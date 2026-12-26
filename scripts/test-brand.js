@@ -22,7 +22,7 @@
 //   peekview-key            peekView keeps the CLI's stable key.
 //   labels-equal-registry   every provider family and every harness label the desktop prints equals the registry's.
 //   verify-bundle-coverage  scripts/verify-bundle.js hashes the subtrees the new brand files live in, and the hash really covers them.
-//   renderer-not-loaded     main.js still never loads renderer/* (those files draw no brand chips; see docs/brand).
+//   window-loads-dashboard-only  main.js never calls loadFile: the window shows the gateway dashboard, not a local page (see docs/brand).
 //
 // CHEAPER_CLI_DIR (tests only; the app has no such override) names the cheaper-app cli folder when node_modules/cheaper is not
 // linked. If the registry path does not exist this script EXITS NON-ZERO naming it: it never skips and never passes over nothing.
@@ -291,12 +291,12 @@ async function runChecks(ctx) {
     } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   });
 
-  await add('renderer-not-loaded', () => {
+  await add('window-loads-dashboard-only', () => {
     const main = read('main.js');
     assert.ok((main.match(/loadURL\(/g) || []).length >= 2, 'positive control: main.js does call loadURL');
     assert.ok(!/loadFile\s*\(/.test(main), 'main.js has no loadFile');
-    assert.ok(!/renderer[\\/]+index\.html/.test(main) && !/['"`]renderer['"`]/.test(main), 'main.js never names renderer/index.html');
-    return 'renderer/* is not what the window loads';
+    assert.ok(!/index\.html/.test(main), 'main.js never names an index.html page');
+    return 'the window loads URLs only, never a local page';
   });
 
   if (ctx.runtime) {
@@ -370,8 +370,8 @@ const MUTATIONS = (reg) => [
     find: '      label: name.label,', replace: "      label: cleanStr(String(h.label || ''), 60) || 'Unknown'," },
   { id: 'M15', file: 'scripts/verify-bundle.js', expect: 'verify-bundle-coverage', what: "drop the assets/gateway subtree from verify-bundle.js",
     find: "['assets/gateway', 'bundled gateway'],", replace: '' },
-  { id: 'M16', file: 'main.js', expect: 'renderer-not-loaded', what: 'make main.js load renderer/index.html',
-    find: 'const BRAND = brand.load(CLI);', replace: "const BRAND = brand.load(CLI); const LOAD_LOCAL = () => win.loadFile('renderer/index.html');" },
+  { id: 'M16', file: 'main.js', expect: 'window-loads-dashboard-only', what: 'plant a loadFile call in main.js',
+    find: 'const BRAND = brand.load(CLI);', replace: "const BRAND = brand.load(CLI); const LOAD_LOCAL = () => win.loadFile('page.html');" },
   { id: 'M17', file: 'main.js', expect: 'main-wiring', runtime: true, what: 'main.js loads an inline splash instead of the registry one',
     find: 'const SPLASH_HTML = brand.splashUrl(BRAND);', replace: "const SPLASH_HTML = 'data:text/html,' + encodeURIComponent('<p>Starting</p>');" },
   { id: 'M18', file: 'main.js', expect: 'main-wiring', runtime: true, what: 'the trusted-pages Set no longer holds the splash',
