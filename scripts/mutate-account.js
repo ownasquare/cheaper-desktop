@@ -25,7 +25,7 @@ const MUTATIONS = [
   M('M05', 'src/account/config.js', '([1-9][0-9]{0,4})$/', '([1-9][0-9]{0,4})/', 'state', 'hostile or malformed overrides'),
   M('M06', 'src/account/welcome.js', "c === 'skip' ? ' autofocus'", "c === 'create' ? ' autofocus'", 'welcome', 'screen A: three real buttons'),
   M('M07', 'src/account/welcome.js', ".update(SCRIPT, 'utf8').digest('base64')", ".update(SCRIPT + ' ', 'utf8').digest('base64')", 'welcome', 'exactly one inline script'),
-  M('M08', 'src/account/welcome.js', "muted: '#a6a6b0'", "muted: '#55555f'", 'welcome', 'light and dark are separate contracts'),
+  M('M08', 'src/account/welcome.js', "muted: '#9a9aa4', card: '#141418'", "muted: '#55555f', card: '#141418'", 'welcome', 'light and dark are separate contracts'),
   M('M09', 'src/account/loopback.js', " || !safeEqual(got('state'), state)", '', 'signin', 'anything but the exact callback'),
   M('M10', 'src/account/loopback.js', " || req.headers.host !== '127.0.0.1:' + port", '', 'signin', 'anything but the exact callback'),
   M('M11', 'src/account/client.js', "if (id !== 'token' && id !== 'health' && !RE.deviceToken.test(String(token || '')))", 'if (false)', 'signin', 'a malformed token never leaves'),

@@ -5,6 +5,7 @@
 // 3:1 borders and focus ring), no dimmed text, a CSS-only info panel, no price or plan wording, every string escaped.
 
 const vm = require('vm');
+const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const assert = require('assert');
@@ -109,8 +110,8 @@ test('light and dark are separate contracts: text at 4.5:1 and borders and focus
   const t = themes(A);
   for (const name of ['dark', 'light']) {
     const c = t[name];
-    assert.deepStrictEqual(Object.keys(c).sort(), ['accent', 'bg', 'card', 'fg', 'line', 'muted'], name + ' tokens found');
-    for (const [a, b, min] of [['fg', 'bg', 4.5], ['muted', 'bg', 4.5], ['fg', 'card', 4.5], ['muted', 'card', 4.5], ['line', 'bg', 3], ['accent', 'bg', 3], ['line', 'card', 3]]) {
+    assert.deepStrictEqual(Object.keys(c).sort(), ['accent', 'bg', 'card', 'edge', 'fg', 'muted', 'onaccent', 'ring'], name + ' tokens found');
+    for (const [a, b, min] of [['fg', 'bg', 4.5], ['muted', 'bg', 4.5], ['fg', 'card', 4.5], ['muted', 'card', 4.5], ['edge', 'bg', 3], ['edge', 'card', 3], ['ring', 'bg', 3], ['ring', 'card', 3], ['accent', 'bg', 3], ['onaccent', 'accent', 4.5]]) {
       const r = ratio(c[a], c[b]);
       assert.ok(r >= min, `${name}: ${a} on ${b} is ${r.toFixed(2)}:1, needs ${min}`);
     }
@@ -119,8 +120,8 @@ test('light and dark are separate contracts: text at 4.5:1 and borders and focus
   assert.ok(/color-scheme" content="dark light"/.test(A));
 });
 test('the contrast check can fail: a muted colour too close to the background is caught', () => {
-  assert.ok(ratio('#55555f', '#0b0b0d') < 4.5);
-  assert.ok(ratio('#ececf0', '#0b0b0d') > 14);
+  assert.ok(ratio('#55555f', '#0a0a0c') < 4.5);
+  assert.ok(ratio('#f2f2f5', '#0a0a0c') > 14);
 });
 test('no text is dimmed with opacity, and there is no motion to reduce', () => {
   for (const h of Object.values(pages)) {
@@ -130,13 +131,82 @@ test('no text is dimmed with opacity, and there is no motion to reduce', () => {
     assert.ok(!/animation|transition|@keyframes/.test(css));
   }
 });
-test('long text sits behind a CSS-only info control with a fixed-height scrolling panel', () => {
+// Spec 009 FR-072 / review K2: the panel is in the flow, so it covers nothing and shows whole lines.
+const panelFaults = (css) => {
+  const faults = [];
+  if (/position\s*:\s*(absolute|fixed|sticky)/.test(css)) faults.push('a positioned rule: the panel could drop over the content');
+  const tip = /\.tip\{([^}]*)\}/.exec(css);
+  if (!tip) return ['no .tip rule'];
+  if (/(^|[;{\s])(height|top|right|bottom|left|z-index)\s*:/.test(tip[1])) faults.push('.tip has a fixed height or an offset');
+  if (!/max-height:14rem;overflow:auto/.test(tip[1])) faults.push('.tip has no 14rem ceiling with scrolling');
+  return faults;
+};
+test('long text sits behind a CSS-only info control; its panel opens in the flow, below the text and above the buttons', () => {
   assert.ok(/<details class="info"><summary aria-label="About accounts">/.test(A));
   assert.ok(A.includes(W.esc(W.TIP)));
   const { css } = themes(A);
-  assert.ok(/\.tip\{[^}]*height:7\.5em;overflow:auto/.test(css));
+  assert.ok(css.length > 800, 'read the real css');
+  assert.deepStrictEqual(panelFaults(css), []);
+  const at = (s) => { const i = A.indexOf(s); assert.ok(i > 0, 'found ' + s); return i; };
+  const sub = at('<p class="muted">'), info = at('<details class="info">'), form = at('<form');
+  assert.ok(sub < info && info < form, 'order: lead and sub text, then the info control and its panel, then the buttons');
+  assert.ok(A.indexOf('<details class="info">', info + 1) < 0, 'one info control');
   assert.ok(!/<details/.test(B) && !/<details/.test(C));
   assert.ok(/never leave your computer/.test(W.TIP));
+});
+test('the panel shows whole lines: the text fits under the ceiling without a scroll bar, at the narrowest width the page allows', () => {
+  // 460px page, 24px panel padding, 13px type at about 0.5em per character gives under 60 characters a line (kept low on purpose).
+  const lines = Math.ceil(W.TIP.length / 50);
+  const px = lines * 13 * 1.45 + 20;
+  assert.ok(px < 14 * 16, `${lines} lines is about ${Math.round(px)}px, the ceiling is 224px`);
+  assert.ok(W.TIP.length > 300, 'non-empty companion: the real text was measured');
+});
+test('the panel check can fail: an absolutely placed or fixed-height panel, or one without the ceiling, is caught', () => {
+  const { css } = themes(A);
+  assert.ok(panelFaults(css.replace('.tip{margin-top:8px;', '.tip{position:absolute;right:0;top:30px;')).length >= 1, 'absolute');
+  assert.ok(panelFaults(css.replace('.tip{margin-top:8px;max-height:14rem;', '.tip{margin-top:8px;height:7.5em;')).length >= 1, 'fixed height');
+  assert.ok(panelFaults(css.replace('max-height:14rem', 'max-height:30rem')).length >= 1, 'no 14rem ceiling');
+});
+// Spec 009 FR-005 / contract C3: one value per role and theme. docs/brand/ui-tokens.json is a byte copy of cheaper-app
+// docs/design/ui-tokens.json; the source is read from the cheaper-app checkout (CHEAPER_CLI_DIR = its cli folder, as test-brand.js).
+const TOKENS_PATH = path.resolve(__dirname, '..', 'docs', 'brand', 'ui-tokens.json');
+const TOKENS_SHA256 = 'b83cfbb0d74eacf3697212cd6ca94d29022bbd78c59e3b83d4eac8ce06a03437'; // the number the copy must have; change it only with a new copy
+const TOKENS_SOURCE = process.env.CHEAPER_CLI_DIR ? path.resolve(process.env.CHEAPER_CLI_DIR, '..', 'docs', 'design', 'ui-tokens.json') : null;
+const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
+const tokens = JSON.parse(fs.readFileSync(TOKENS_PATH, 'utf8'));
+test('the token copy is the source file, byte for byte, and has the pinned digest', () => {
+  const copy = fs.readFileSync(TOKENS_PATH);
+  assert.strictEqual(sha256(copy), TOKENS_SHA256, 'the copy changed: pin its new digest only together with the new source');
+  assert.ok(TOKENS_SOURCE, 'set CHEAPER_CLI_DIR to the cheaper-app cli folder: this check never skips');
+  assert.ok(fs.existsSync(TOKENS_SOURCE), 'the token source does not exist at ' + TOKENS_SOURCE);
+  const src = fs.readFileSync(TOKENS_SOURCE);
+  assert.ok(src.length > 1000, 'non-empty companion: the source was read');
+  assert.strictEqual(sha256(src), sha256(copy), 'the copy differs from ' + TOKENS_SOURCE);
+  assert.notStrictEqual(sha256(Buffer.concat([copy, Buffer.from(' ')])), TOKENS_SHA256, 'the digest check can fail');
+});
+test('the token file is read as it is: 16 roles with two themes each, and every listed pair reaches its ratio', () => {
+  const roles = Object.keys(tokens.roles);
+  assert.strictEqual(roles.length, 16);
+  for (const r of roles) for (const t of ['light', 'dark']) assert.ok(/^#[0-9a-f]{6}$/.test(tokens.roles[r][t]), r + ' ' + t);
+  assert.ok(tokens.pairs.length >= 20);
+  for (const p of tokens.pairs) for (const t of ['light', 'dark']) {
+    const r = ratio(tokens.roles[p.fg][t], tokens.roles[p.bg][t]);
+    assert.ok(r >= p.min, `${t}: ${p.fg} on ${p.bg} is ${r.toFixed(2)}:1, needs ${p.min}`);
+  }
+});
+test('the welcome page colours are the token values for each theme, role by role (and not the old orange)', () => {
+  const t = themes(A);
+  const role = { bg: 'bg', fg: 'text', muted: 'muted', card: 'card', edge: 'muted', accent: 'accent', onaccent: 'on-accent', ring: 'focus' };
+  for (const name of ['dark', 'light']) {
+    for (const [cssName, tokenName] of Object.entries(role)) assert.strictEqual(t[name][cssName], tokens.roles[tokenName][name], `${name} --${cssName} is the token ${tokenName}`);
+    assert.ok(!/ff8a34|b34700/i.test(Object.values(t[name]).join(' ')), 'the old orange is gone');
+  }
+  for (const [n, h] of Object.entries(pages)) assert.ok(/#34d399/.test(h) && /#047857/.test(h), n + ': both accents are on the page');
+  assert.notStrictEqual(t.dark.bg, '#0b0b0d', 'positive control: a different value would be caught');
+});
+test('the script and its hash are unchanged by the colour and panel work: the pinned hash still holds', () => {
+  assert.strictEqual(W.SCRIPT_HASH, 'sha256-So4ioTWYRhVFu6jZttmWoP2hR9bSwEML5jDHeL3t2Dg=', 'the script changed: pin the new hash only on purpose, with the reason in the commit');
+  assert.ok(W.CSP.includes(W.SCRIPT_HASH));
 });
 test('no price, plan name, discount, subscription or upgrade wording on any screen, and no password field', () => {
   for (const h of Object.values(pages)) {

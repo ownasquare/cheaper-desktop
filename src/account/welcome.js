@@ -20,33 +20,39 @@ const { messageFor } = require('./contract');
 const SCHEME = 'cheaper-welcome:';
 const CHOICES = Object.freeze(['skip', 'create', 'login', 'cancel', 'retry', 'reopen']);
 
-// Light and dark are separate contracts. Text pairs are checked at 4.5:1 and the border and focus colours at 3:1
-// per theme by scripts/test-account-welcome.js, computed from the CSS this file emits.
-const DARK = { bg: '#0b0b0d', fg: '#ececf0', muted: '#a6a6b0', card: '#1c1c22', line: '#6d6d7a', accent: '#ff8a34' };
-const LIGHT = { bg: '#f6f6f8', fg: '#17171c', muted: '#4a4a55', card: '#ffffff', line: '#767684', accent: '#b34700' };
-const vars = (t) => `--bg:${t.bg};--fg:${t.fg};--muted:${t.muted};--card:${t.card};--line:${t.line};--accent:${t.accent}`;
+// Light and dark are separate contracts. The values are the shared token file's (docs/brand/ui-tokens.json, a byte copy of
+// cheaper-app docs/design/ui-tokens.json; spec 009 FR-005, contract C3): bg, text (fg), muted, card, accent, on-accent and
+// focus (ring). `edge` is the role `muted`: the token `line` is a quiet divider (about 1.2:1), and a control that is told apart
+// by its border alone needs 3:1. Text pairs are checked at 4.5:1 and the edge and focus colours at 3:1 per theme, and every value
+// is compared with the token copy, by scripts/test-account-welcome.js, computed from the CSS this file emits.
+const DARK = { bg: '#0a0a0c', fg: '#f2f2f5', muted: '#9a9aa4', card: '#141418', edge: '#9a9aa4', accent: '#34d399', onaccent: '#04130b', ring: '#f2f2f5' };
+const LIGHT = { bg: '#f6f6f8', fg: '#18181b', muted: '#5b616e', card: '#ffffff', edge: '#5b616e', accent: '#047857', onaccent: '#ffffff', ring: '#18181b' };
+const vars = (t) => `--bg:${t.bg};--fg:${t.fg};--muted:${t.muted};--card:${t.card};--edge:${t.edge};--accent:${t.accent};--onaccent:${t.onaccent};--ring:${t.ring}`;
 
+// The info panel sits in the page flow (spec 009 FR-072, review K2): below the text and above the buttons, it pushes the buttons
+// down instead of dropping over them, and it has no fixed height, only a ceiling (the token panel height, 14rem), so a line is
+// never cut in the middle. `main{margin:auto}` centres the page and still lets a tall page scroll from its top.
 const CSS = `:root{${vars(DARK)};color-scheme:dark light}
 @media (prefers-color-scheme: light){:root{${vars(LIGHT)}}}
-html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:14px -apple-system,Segoe UI,Roboto,sans-serif}
-body{display:flex;align-items:center;justify-content:center}
-main{width:min(460px,86vw)}
-.top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--fg);font:14px -apple-system,Segoe UI,Roboto,sans-serif}
+body{display:flex;min-height:100vh;padding:16px;box-sizing:border-box}
+main{width:min(460px,86vw);margin:auto}
 h1{margin:0;font-size:20px;font-weight:650}
 p{margin:8px 0 0;line-height:1.45}
 .muted{color:var(--muted)}
 .row{display:flex;gap:10px;margin-top:22px}
 .btn{flex:1 1 0;min-width:0;height:42px;display:flex;align-items:center;justify-content:center;box-sizing:border-box;
-border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:9px;font:inherit;font-weight:600;cursor:pointer;text-decoration:none}
+border:1px solid var(--edge);background:var(--card);color:var(--fg);border-radius:9px;font:inherit;font-weight:600;cursor:pointer;text-decoration:none}
 .btn:hover{border-color:var(--fg)}
-.btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.btn:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
 .btn[data-c=create]{order:1}.btn[data-c=login]{order:2}.btn[data-c=skip]{order:3}
-.info{position:relative}
-.info summary{list-style:none;cursor:pointer;width:24px;height:24px;border:1px solid var(--line);border-radius:50%;display:flex;align-items:center;justify-content:center;color:var(--fg);font-weight:700;font-size:13px}
+.info{margin-top:12px}
+.info summary{list-style:none;cursor:pointer;width:24px;height:24px;border:1px solid var(--edge);border-radius:50%;display:flex;align-items:center;justify-content:center;color:var(--fg);font-weight:700;font-size:13px}
 .info summary::-webkit-details-marker{display:none}
-.info summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.tip{position:absolute;right:0;top:30px;width:min(320px,80vw);height:7.5em;overflow:auto;box-sizing:border-box;padding:10px 12px;
-background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:9px;line-height:1.45;font-size:13px}`;
+.info summary:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+.info[open] summary{background:var(--accent);border-color:var(--accent);color:var(--onaccent)}
+.tip{margin-top:8px;max-height:14rem;overflow:auto;box-sizing:border-box;padding:10px 12px;
+background:var(--card);color:var(--fg);border:1px solid var(--edge);border-radius:9px;line-height:1.45;font-size:13px}`;
 
 // The whole script. It reacts to a click on a button that carries data-c; with the bridge present it asks main to act
 // (and stops the form submission), without it the form submission to cheaper-welcome:// goes ahead as a navigation.
@@ -74,7 +80,7 @@ function html({ title, lead, sub, choices, info }) {
   const infoHtml = info ? `<details class="info"><summary aria-label="About accounts"><span aria-hidden="true">i</span></summary><div class="tip" role="note" tabindex="0">${esc(TIP)}</div></details>` : '';
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="dark light">
 <meta http-equiv="Content-Security-Policy" content="${CSP}"><title>${esc(title)}</title><style>${CSS}</style></head>
-<body><main><div class="top"><h1>${esc(title)}</h1>${infoHtml}</div><p>${esc(lead)}</p>${sub ? `<p class="muted">${esc(sub)}</p>` : ''}
+<body><main><h1>${esc(title)}</h1><p>${esc(lead)}</p>${sub ? `<p class="muted">${esc(sub)}</p>` : ''}${infoHtml}
 <form method="get" action="${SCHEME}//skip"><div class="row">${buttons(choices)}</div></form>${noscriptLinks(choices)}
 <script>${SCRIPT}</script></main></body></html>`;
 }

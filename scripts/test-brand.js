@@ -12,6 +12,8 @@
 //   error-page              the same, plus the message is HTML-escaped and Retry still navigates to cheaper-retry://.
 //   contrast                every text pair and every UI-boundary pair of both pages, in dark and in light, measured from the
 //                           CSS the page really carries (WCAG: text 4.5, large or boundary 3).
+//   page-tokens             the page neutrals (bg, card, text, muted; dark and light) equal docs/brand/ui-tokens.json, the copy of the
+//                           shared token file (spec 009 FR-005, contract C3).
 //   fallback-exact          with no registry, an unreadable one, or one whose colours or words are hostile, both pages are the
 //                           strings the app showed before (SHA-256 of the original splash and error page).
 //   main-brand-colour       main.js holds no brand colour (the legacy amber, or any colour the registry names); src/brand.js holds
@@ -85,6 +87,8 @@ function scratchCopy(root, tag, withCli) {
   copyDir(path.join(root, 'src'), path.join(dst, 'src'));
   fs.mkdirSync(path.join(dst, 'scripts'), { recursive: true });
   fs.copyFileSync(path.join(root, 'scripts', 'verify-bundle.js'), path.join(dst, 'scripts', 'verify-bundle.js'));
+  fs.mkdirSync(path.join(dst, 'docs', 'brand'), { recursive: true }); // the token copy the page-tokens check reads (spec 009 T043)
+  fs.copyFileSync(path.join(root, 'docs', 'brand', 'ui-tokens.json'), path.join(dst, 'docs', 'brand', 'ui-tokens.json'));
   // The production lookup (require.resolve('cheaper/package.json')) finds the CLI through node_modules, exactly as in a dev checkout.
   if (withCli) { fs.mkdirSync(path.join(dst, 'node_modules')); fs.symlinkSync(withCli, path.join(dst, 'node_modules', 'cheaper'), 'dir'); }
   return dst;
@@ -187,6 +191,24 @@ async function runChecks(ctx) {
     }
     assert.strictEqual(n, 28, 'all 28 pairs were measured (2 pages x 2 themes x 7 pairs)');
     return n + ' pairs, lowest ' + mins.dark.toFixed(2) + ':1 dark, ' + mins.light.toFixed(2) + ':1 light';
+  });
+
+  // spec 009 T043 (FR-005, contract C3): the neutral page colours are the shared token file's, role by role, in both themes.
+  // docs/brand/ui-tokens.json is a byte copy of cheaper-app docs/design/ui-tokens.json (scripts/test-account-welcome.js compares it with the source).
+  await add('page-tokens', () => {
+    const tk = JSON.parse(read('docs/brand/ui-tokens.json'));
+    const roleOf = { bg: 'bg', card: 'card', fg: 'text', muted: 'muted' };
+    let n = 0;
+    for (const [pageName, html] of [['splash', decode(brand.splashUrl(core))], ['error', decode(brand.errorUrl(core, 'x'))]]) {
+      const t = themes(html);
+      for (const th of ['dark', 'light']) for (const [cssName, role] of Object.entries(roleOf)) {
+        assert.ok(tk.roles[role] && /^#[0-9a-f]{6}$/.test(tk.roles[role][th]), 'the token ' + role + ' ' + th + ' exists');
+        assert.strictEqual(t[th][cssName], tk.roles[role][th], pageName + ' ' + th + ' --' + cssName + ' is ' + t[th][cssName] + ', the token ' + role + ' is ' + tk.roles[role][th]);
+        n++;
+      }
+    }
+    assert.strictEqual(n, 16, 'all 16 values were compared (2 pages x 2 themes x 4 roles)');
+    return n + ' values equal the tokens';
   });
 
   await add('fallback-exact', () => {
@@ -363,6 +385,10 @@ const MUTATIONS = (reg) => [
     find: "muted: '#9a9aa4'", replace: "muted: '#3a3a42'" },
   { id: 'M8', file: 'src/brand.js', expect: 'contrast', what: 'light muted text #5b616e -> #c8c8d0',
     find: "muted: '#5b616e'", replace: "muted: '#c8c8d0'" },
+  { id: 'M19', file: 'src/brand.js', expect: 'page-tokens', what: 'dark page background drifts from the token (#0a0a0c -> #0b0b0d)',
+    find: "dark: { bg: '#0a0a0c'", replace: "dark: { bg: '#0b0b0d'" },
+  { id: 'M20', file: 'src/brand.js', expect: 'page-tokens', what: 'light card drifts from the token (#ffffff -> #fafafa)',
+    find: "card: '#ffffff'", replace: "card: '#fafafa'" },
   { id: 'M9', file: 'src/brand.js', expect: 'fallback-exact', what: 'stop validating the accent as #rrggbb',
     find: '!HEX6.test(c.accent)', replace: 'false' },
   { id: 'M10', file: 'src/brand.js', expect: 'fallback-exact', what: 'change the fallback splash wording',

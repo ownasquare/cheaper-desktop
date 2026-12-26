@@ -1,0 +1,340 @@
+{
+ "version": 1,
+ "purpose": "One value per role and theme for every Cheaper surface (spec 009, FR-005, contract C3). Names stay as they are on each surface; names maps role to name.",
+ "roles": {
+  "bg": {
+   "light": "#f6f6f8",
+   "dark": "#0a0a0c",
+   "use": "page background"
+  },
+  "card": {
+   "light": "#ffffff",
+   "dark": "#141418",
+   "use": "panels, cards and table backgrounds"
+  },
+  "line": {
+   "light": "#e4e4ea",
+   "dark": "#212127",
+   "use": "dividers and quiet borders; decorative, not a pair"
+  },
+  "text": {
+   "light": "#18181b",
+   "dark": "#f2f2f5",
+   "use": "body text"
+  },
+  "muted": {
+   "light": "#5b616e",
+   "dark": "#9a9aa4",
+   "use": "secondary text, headers, units"
+  },
+  "accent": {
+   "light": "#047857",
+   "dark": "#34d399",
+   "use": "brand green: links, selected fills, the saved figure"
+  },
+  "accent-hover": {
+   "light": "#065f46",
+   "dark": "#6ee7b7",
+   "use": "hover fill of an accent control"
+  },
+  "on-accent": {
+   "light": "#ffffff",
+   "dark": "#04130b",
+   "use": "label on an accent fill"
+  },
+  "bad": {
+   "light": "#b91c1c",
+   "dark": "#fca5a5",
+   "use": "error and warning text"
+  },
+  "bad-fill": {
+   "light": "#dc2626",
+   "dark": "#f87171",
+   "use": "error marks and bars (not text)"
+  },
+  "warn": {
+   "light": "#b45309",
+   "dark": "#fbbf24",
+   "use": "caution text and marks"
+  },
+  "info": {
+   "light": "#1d4ed8",
+   "dark": "#60a5fa",
+   "use": "neutral information marks"
+  },
+  "love": {
+   "light": "#db2777",
+   "dark": "#f472b6",
+   "use": "heart fill (not text)"
+  },
+  "love-text": {
+   "light": "#a81a5b",
+   "dark": "#f9a8d4",
+   "use": "heart-coloured text"
+  },
+  "focus": {
+   "light": "#18181b",
+   "dark": "#f2f2f5",
+   "use": "focus ring, drawn outside the control"
+  },
+  "hover": {
+   "light": "#eef0f2",
+   "dark": "#1d1d22",
+   "use": "row and neutral control hover"
+  }
+ },
+ "sizes": {
+  "space_px": [
+   4,
+   8,
+   12,
+   16,
+   24,
+   32
+  ],
+  "radius_px": [
+   8,
+   12
+  ],
+  "target_px": 24,
+  "panel_max_height": "14rem",
+  "text_rem": [
+   0.72,
+   0.82,
+   0.95,
+   1.6
+  ]
+ },
+ "states": {
+  "default": {
+   "text": "text",
+   "surface": "card",
+   "edge": "line"
+  },
+  "hover": {
+   "surface": "hover",
+   "text": "text"
+  },
+  "focus": {
+   "ring": "focus",
+   "ring_px": 2,
+   "ring_offset_px": 2
+  },
+  "pressed": {
+   "surface": "hover",
+   "text": "text"
+  },
+  "selected": {
+   "surface": "accent",
+   "text": "on-accent"
+  },
+  "disabled": {
+   "text": "muted",
+   "surface": "card",
+   "note": "never dimmed with opacity"
+  },
+  "loading": {
+   "text": "muted",
+   "surface": "card"
+  },
+  "error": {
+   "text": "bad",
+   "edge": "bad-fill",
+   "surface": "card"
+  }
+ },
+ "names": {
+  "dashboard": {
+   "bg": "--bg",
+   "card": "--card",
+   "line": "--line",
+   "text": "--text",
+   "muted": "--muted",
+   "accent": "--green",
+   "accent-hover": "--green-hover",
+   "on-accent": "--on-green",
+   "bad": "--red-fg",
+   "bad-fill": "--red",
+   "warn": "--amber",
+   "info": "--blue",
+   "love": "--pink",
+   "love-text": "--love-fg",
+   "focus": "--text",
+   "hover": "--hover"
+  },
+  "report": {
+   "bg": "--bg",
+   "card": "--panel",
+   "line": "--line",
+   "text": "--ink",
+   "muted": "--mut",
+   "accent": "--green",
+   "bad": "--red",
+   "warn": "--amber",
+   "info": "--blue"
+  },
+  "web": {
+   "bg": "--bg",
+   "card": "--card",
+   "line": "--line",
+   "text": "--fg",
+   "muted": "--mut",
+   "accent": "--on-accent-bg",
+   "accent-hover": "--on-accent-hover",
+   "on-accent": "--on-accent",
+   "bad": "--bad",
+   "warn": "--warn",
+   "hover": "--hover"
+  },
+  "desktop": {
+   "bg": "brand.js/welcome.js bg",
+   "card": "brand.js/welcome.js card",
+   "line": "welcome.js line",
+   "text": "brand.js fg / welcome.js fg",
+   "muted": "brand.js/welcome.js muted",
+   "accent": "welcome.js accent"
+  }
+ },
+ "pairs": [
+  {
+   "fg": "text",
+   "bg": "card",
+   "min": 4.5,
+   "light": 17.72,
+   "dark": 16.44
+  },
+  {
+   "fg": "text",
+   "bg": "bg",
+   "min": 4.5,
+   "light": 16.41,
+   "dark": 17.7
+  },
+  {
+   "fg": "text",
+   "bg": "hover",
+   "min": 4.5,
+   "light": 15.51,
+   "dark": 15.02
+  },
+  {
+   "fg": "muted",
+   "bg": "card",
+   "min": 4.5,
+   "light": 6.21,
+   "dark": 6.59
+  },
+  {
+   "fg": "muted",
+   "bg": "bg",
+   "min": 4.5,
+   "light": 5.76,
+   "dark": 7.1
+  },
+  {
+   "fg": "muted",
+   "bg": "hover",
+   "min": 4.5,
+   "light": 5.44,
+   "dark": 6.02
+  },
+  {
+   "fg": "accent",
+   "bg": "card",
+   "min": 4.5,
+   "light": 5.48,
+   "dark": 9.56
+  },
+  {
+   "fg": "accent",
+   "bg": "bg",
+   "min": 4.5,
+   "light": 5.08,
+   "dark": 10.29
+  },
+  {
+   "fg": "on-accent",
+   "bg": "accent",
+   "min": 4.5,
+   "light": 5.48,
+   "dark": 9.9
+  },
+  {
+   "fg": "on-accent",
+   "bg": "accent-hover",
+   "min": 4.5,
+   "light": 7.68,
+   "dark": 12.49
+  },
+  {
+   "fg": "bad",
+   "bg": "card",
+   "min": 4.5,
+   "light": 6.47,
+   "dark": 9.68
+  },
+  {
+   "fg": "bad",
+   "bg": "bg",
+   "min": 4.5,
+   "light": 5.99,
+   "dark": 10.42
+  },
+  {
+   "fg": "warn",
+   "bg": "card",
+   "min": 4.5,
+   "light": 5.02,
+   "dark": 11.01
+  },
+  {
+   "fg": "warn",
+   "bg": "bg",
+   "min": 4.5,
+   "light": 4.65,
+   "dark": 11.85
+  },
+  {
+   "fg": "info",
+   "bg": "card",
+   "min": 4.5,
+   "light": 6.7,
+   "dark": 7.23
+  },
+  {
+   "fg": "love-text",
+   "bg": "card",
+   "min": 4.5,
+   "light": 7.09,
+   "dark": 10.13
+  },
+  {
+   "fg": "focus",
+   "bg": "card",
+   "min": 3,
+   "light": 17.72,
+   "dark": 16.44
+  },
+  {
+   "fg": "focus",
+   "bg": "bg",
+   "min": 3,
+   "light": 16.41,
+   "dark": 17.7
+  },
+  {
+   "fg": "bad-fill",
+   "bg": "card",
+   "min": 3,
+   "light": 4.83,
+   "dark": 6.64
+  },
+  {
+   "fg": "info",
+   "bg": "bg",
+   "min": 4.5,
+   "light": 6.21,
+   "dark": 7.78
+  }
+ ]
+}
