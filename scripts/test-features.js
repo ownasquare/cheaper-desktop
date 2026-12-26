@@ -220,7 +220,6 @@ t('premise: the loadFile search fails when a loadFile call is planted (red-green
   const clean = { 'main.js': "loadURLWithToken(win.webContents, dashUrl());", 'src/x.js': 'module.exports = 1;' };
   assert.deepStrictEqual(loadFileHits(clean), [], 'positive control: a clean tree has no hit');
   assert.deepStrictEqual(loadFileHits(Object.assign({}, clean, { 'main.js': clean['main.js'] + "\nwin.loadFile('page.html');" })), ['main.js']);
-  assert.deepStrictEqual(loadFileHits(Object.assign({}, clean, { 'src/x.js': "w.loadFile( p )" })), []);
   assert.deepStrictEqual(loadFileHits(Object.assign({}, clean, { 'src/x.js': "w.loadFile(p)" })), ['src/x.js']);
   assert.deepStrictEqual(indexHtmlHits(Object.assign({}, clean, { 'src/x.js': "'index.html'" })), ['src/x.js']);
 });

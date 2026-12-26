@@ -4,8 +4,8 @@
 // WHAT THIS IS: the main-process half of the visualization layer. It fetches the
 // gateway's /analytics/v1 payload, validates it field by field, keeps the last good
 // copy, and turns it into display-ready view-models: strings already formatted,
-// bar geometry already in percent. The renderer (renderer/analytics.js) prints
-// them and does no arithmetic, so everything that can be wrong is testable here
+// bar geometry already in percent. A page that prints
+// them needs no arithmetic, so everything that can be wrong is testable here
 // with plain `node` (scripts/test-analytics.js) -- no Electron, no network.
 //
 // THE CONTRACT IS ASSUMED, NOT VERIFIED. When this was written the gateway

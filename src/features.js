@@ -4,7 +4,7 @@
 // WHAT THIS IS: the gateway (cheaper-app) keeps a registry of every token-saving feature and layer and
 // serves it at GET /api/v1/features; PUT /api/v1/features/<id> changes one (`{"state":"off|shadow|on"}`,
 // or null to return to the environment). This module fetches that registry, validates it field by field,
-// and turns it into a display-ready view-model the renderer only prints (renderer/features.js). It never
+// and turns it into a display-ready view-model a page can only print. It never
 // hard-codes a feature: a layer the gateway lists appears here with its own switch, and a layer the gateway
 // does not list does not exist here. That is what keeps one toggle per layer true as layers are added.
 //
