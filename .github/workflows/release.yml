@@ -110,6 +110,10 @@ jobs:
           echo "bundling CLI version $(node -p "require('../cheaper-app/cli/package.json').version")"
       - name: Install dependencies
         run: npm install
+      - name: Refuse an Electron its makers no longer support
+        # Release blocker (spec 009 T044 = 005 T029): the pinned 31.x is out of support and macOS reported its notarization as
+        # revoked. Reads the installed Electron's version and scripts/electron-support-schedule.json; never starts Electron.
+        run: node scripts/check-electron-support.js
       - name: Test before any build
         # `npm test` is plain-node scripts only: a stubbed electron, a local gateway stand-in and a fake account service on
         # loopback. No browser, no Electron window, no network beyond 127.0.0.1. Before this step existed this workflow ran

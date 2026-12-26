@@ -1,0 +1,14 @@
+{
+  "fetched": "2026-12-26",
+  "source": "https://releases.electronjs.org/schedule",
+  "policy": "The latest three stable major versions are supported by the Electron team (https://www.electronjs.org/docs/latest/tutorial/electron-timelines).",
+  "latestStableMajor": 45,
+  "latestStable": "45.8.2",
+  "maxAgeDays": 100,
+  "majors": {
+    "43": { "stable": "2026-06-29", "eol": "2027-01-05", "tentative": true, "chromium": "M150", "node": "24.17.0" },
+    "44": { "stable": "2026-08-24", "eol": "2027-03-02", "tentative": true, "chromium": "M152", "node": "24.18.1" },
+    "45": { "stable": "2026-10-20", "eol": "2027-04-27", "tentative": true, "chromium": "M156", "node": "24.22.0" }
+  },
+  "notes": "46 is still in beta on the fetch date (stable planned 2027-01-05, tentative). End dates marked tentative can move. Refresh this file from the source before each release; the check refuses a copy older than maxAgeDays."
+}
