@@ -83,5 +83,17 @@ t('readPinned finds what this repository would install, and the release workflow
   assert.ok(gate < wf.indexOf('npm run ${{ matrix.script }}'), 'and before the first build');
 });
 
+t('this repository pins a supported Electron major, its lock agrees, and the mac minimum is macOS 13 (Electron 45 runs on Ventura and up)', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const range = pkg.devDependencies.electron;
+  assert.ok(C.evaluate(range, schedule, schedule.fetched).ok, 'package.json pin ' + range + ' is supported on the day the schedule was copied');
+  const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
+  const locked = lock.packages['node_modules/electron'].version;
+  assert.strictEqual(locked.split('.')[0], String(/(\d+)\./.exec(range)[1]), 'the lock resolves the same major as package.json');
+  assert.ok(C.evaluate(locked, schedule, schedule.fetched).ok, 'locked ' + locked);
+  const min = pkg.build.mac.minimumSystemVersion;
+  assert.ok(/^\d+\.\d+(\.\d+)?$/.test(min) && Number(min.split('.')[0]) >= 13, 'mac minimumSystemVersion ' + min);
+});
+
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all electron-support tests passed');

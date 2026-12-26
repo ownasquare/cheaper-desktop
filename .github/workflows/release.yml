@@ -98,7 +98,8 @@ jobs:
           ref: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          # The electron package (45.x) declares engines node >= 22.12.0 (package-lock.json), so Node 20 is too old for its install step.
+          node-version: 22
       - name: Verify the sibling CLI is actually present
         # A missing or empty cheaper-app/cli would otherwise surface as an opaque npm
         # error several lines later. Name the real cause here, once.
@@ -111,8 +112,8 @@ jobs:
       - name: Install dependencies
         run: npm install
       - name: Refuse an Electron its makers no longer support
-        # Release blocker (spec 009 T044 = 005 T029): the pinned 31.x is out of support and macOS reported its notarization as
-        # revoked. Reads the installed Electron's version and scripts/electron-support-schedule.json; never starts Electron.
+        # Release blocker (spec 009 T044 = 005 T029): the old 31.x pin was out of support and macOS reported its notarization as
+        # revoked; the pin is now 45.x and this step keeps it from going stale. Reads the installed Electron's version and scripts/electron-support-schedule.json; never starts Electron.
         run: node scripts/check-electron-support.js
       - name: Test before any build
         # `npm test` is plain-node scripts only: a stubbed electron, a local gateway stand-in and a fake account service on

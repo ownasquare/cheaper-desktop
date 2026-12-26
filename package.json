@@ -38,7 +38,7 @@
   },
   "devDependencies": {
     "@electron/notarize": "^2.5.0",
-    "electron": "^31.0.0",
+    "electron": "^45.8.2",
     "electron-builder": "^24.13.3"
   },
   "dependencies": {
@@ -90,6 +90,7 @@
         }
       ],
       "category": "public.app-category.developer-tools",
+      "minimumSystemVersion": "13.0.0",
       "hardenedRuntime": true,
       "gatekeeperAssess": false,
       "entitlements": "buildResources/entitlements.mac.plist",
