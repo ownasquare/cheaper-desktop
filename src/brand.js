@@ -123,7 +123,10 @@ const SPLASH_CSS = `.dot{width:8px;height:8px;border-radius:50%;background:var(-
 const ERROR_CSS = `.card{max-width:320px}.mut{color:var(--muted);font-size:12px;margin-top:6px}
 button{margin-top:14px;border:1px solid var(--muted);background:var(--card);color:var(--fg);border-radius:9px;padding:9px 14px;font-size:13px;font-weight:600;cursor:pointer}
 button:hover{border-color:var(--fg)}button:focus-visible{outline:2px solid var(--accent-text);outline-offset:2px}
-@media (forced-colors: active){button{border-color:ButtonText}}`;
+details.info{margin-top:10px}details.info summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;box-sizing:border-box;border:1px solid var(--muted);border-radius:50%;color:var(--muted);font-size:12px;font-weight:700}
+details.info summary::-webkit-details-marker{display:none}details.info summary:focus-visible{outline:2px solid var(--accent-text);outline-offset:2px}
+details.info .mut{word-break:break-all;max-height:5rem;overflow:auto}
+@media (forced-colors: active){button,details.info summary{border-color:ButtonText}}`;
 
 // The wordmark is two spans, so it carries the product token as its one accessible name.
 const wordmark = (b) => `<div class="wm" role="img" aria-label="${esc(b.token)}">${esc(b.head)}<span>${esc(b.tail)}</span></div>`;
@@ -140,13 +143,23 @@ function splashUrl(core) {
   } catch { return LEGACY_SPLASH_URL; }
 }
 
-function errorUrl(core, msg) {
+// `extra` is optional: { next, logPath }. `next` is one more sentence (what to do); `logPath` is where the gateway's log file is,
+// offered behind an info icon (a <details>, so it needs no script). Both are escaped. With no extra the markup is unchanged.
+function extraHtml(extra) {
+  const x = extra && typeof extra === 'object' ? extra : {};
+  const next = typeof x.next === 'string' && x.next ? `\n<div class="mut">${esc(x.next)}</div>` : '';
+  const log = typeof x.logPath === 'string' && x.logPath
+    ? `\n<details class="info"><summary aria-label="Where the log file is" title="Where the log file is">i</summary><div class="mut">The log file is at ${esc(x.logPath)}</div></details>` : '';
+  return next + log;
+}
+
+function errorUrl(core, msg, extra) {
   const b = brandFrom(core);
-  if (!b) return legacyErrorUrl(msg);
+  if (!b) return legacyErrorUrl(msg, extra);
   try {
     return dataUrl(page(b, ERROR_CSS, `<main class="card">${wordmark(b)}<div>${esc(b.name)} couldn't reach the gateway</div>
-<div class="mut">${esc(msg)}</div><button onclick="location.href='cheaper-retry://retry'">Retry</button></main>`));
-  } catch { return legacyErrorUrl(msg); }
+<div class="mut">${esc(msg)}</div>${extraHtml(extra)}<button onclick="location.href='cheaper-retry://retry'">Retry</button></main>`));
+  } catch { return legacyErrorUrl(msg, extra); }
 }
 
 // <legacy-fallback>
@@ -160,7 +173,7 @@ font:14px -apple-system,Segoe UI,Roboto,sans-serif;display:flex;align-items:cent
 animation:pulse 1.2s ease-in-out infinite}@keyframes pulse{0%,100%{opacity:.3}50%{opacity:1}}</style>
 </head><body><div><span class="dot"></span>Starting Cheaper…</div></body></html>`)}`;
 
-function legacyErrorUrl(msg) {
+function legacyErrorUrl(msg, extra) {
   return `data:text/html,${encodeURIComponent(`<!doctype html><html><head><meta charset="utf-8">
 <style>html,body{margin:0;height:100%;background:#0b0b0d;color:#ececf0;
 font:14px -apple-system,Segoe UI,Roboto,sans-serif;display:flex;align-items:center;justify-content:center}
@@ -168,7 +181,7 @@ font:14px -apple-system,Segoe UI,Roboto,sans-serif;display:flex;align-items:cent
 button{margin-top:14px;border:1px solid #26262c;background:#1c1c22;color:#ececf0;border-radius:9px;
 padding:9px 14px;font-size:13px;font-weight:600;cursor:pointer}
 </style></head><body><div class="card"><div>Cheaper couldn't reach the gateway</div>
-<div class="mut">${esc(msg)}</div><button onclick="location.href='cheaper-retry://retry'">Retry</button></div></body></html>`)}`;
+<div class="mut">${esc(msg)}</div>${extraHtml(extra)}<button onclick="location.href='cheaper-retry://retry'">Retry</button></div></body></html>`)}`;
 }
 // </legacy-fallback>
 

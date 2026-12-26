@@ -155,6 +155,13 @@ async function runChecks(ctx) {
     assert.ok(html.includes('&lt;b&gt;x&lt;/b&gt;&amp;&quot;&#39;') && !html.includes('<b>x'), 'the message is HTML-escaped');
     assert.ok(html.includes("onclick=\"location.href='cheaper-retry://retry'\""), 'Retry still navigates to cheaper-retry://retry');
     assert.ok(/button:focus-visible\{outline:2px solid var\(--accent-text\)/.test(html), 'a visible keyboard focus ring');
+    // spec 009 T042: the optional next step and the log place behind an info icon (a <details>, no script), 24 by 24 px, escaped
+    const rich = decode(brand.errorUrl(core, 'm', { next: 'Do this.', logPath: '~/.cheaper/<x>.log' }));
+    noRemote(rich);
+    assert.ok(rich.includes('Do this.'), 'the next step is on the page');
+    assert.ok(/<details class="info"><summary aria-label="Where the log file is"[^>]*>i<\/summary><div class="mut">The log file is at ~\/\.cheaper\/&lt;x&gt;\.log<\/div><\/details>/.test(rich), 'the log place is behind an escaped info icon');
+    assert.ok(/details\.info summary\{[^}]*width:24px;height:24px/.test(rich), 'the info icon is 24 by 24 px');
+    assert.ok(!html.includes('<details'), 'with no extra the registry page has no info icon');
     return html.length + ' bytes decoded';
   });
 
@@ -219,7 +226,7 @@ async function runChecks(ctx) {
     assert.ok(!has(main, AMBER), 'main.js holds no legacy amber');
     for (const c of colours) assert.ok(!has(main, c), 'main.js holds no registry brand colour (' + c + ')');
     assert.ok(/const SPLASH_HTML = brand\.splashUrl\(BRAND\);/.test(main), 'SPLASH_HTML is built from the registry, once, as a module constant');
-    assert.ok(/return brand\.errorUrl\(BRAND, msg\);/.test(main), 'the error page is built from the registry');
+    assert.ok(/return brand\.errorUrl\(BRAND, msg, extra\);/.test(main), 'the error page is built from the registry');
     assert.ok(/new Set\(\[SPLASH_HTML\]\)/.test(main), 'the trusted set is still the exact splash string');
     // src/brand.js: the amber only inside the marked fallback, and no registry brand colour at all
     const m = src.match(/\/\/ <legacy-fallback>[\s\S]*?\/\/ <\/legacy-fallback>/);
@@ -361,7 +368,7 @@ const MUTATIONS = (reg) => [
   { id: 'M10', file: 'src/brand.js', expect: 'fallback-exact', what: 'change the fallback splash wording',
     find: 'Starting Cheaper\u2026</div></body></html>', replace: 'Starting\u2026</div></body></html>' },
   { id: 'M11', file: 'src/brand.js', expect: 'error-page', what: 'stop escaping the error message in the registry page',
-    find: '<div class="mut">${esc(msg)}</div><button onclick="location.href=\'cheaper-retry://retry\'">Retry</button></main>', replace: '<div class="mut">${msg}</div><button onclick="location.href=\'cheaper-retry://retry\'">Retry</button></main>' },
+    find: '<div class="mut">${esc(msg)}</div>${extraHtml(extra)}<button onclick="location.href=\'cheaper-retry://retry\'">Retry</button></main>', replace: '<div class="mut">${msg}</div>${extraHtml(extra)}<button onclick="location.href=\'cheaper-retry://retry\'">Retry</button></main>' },
   { id: 'M12', file: 'src/analytics.js', expect: 'peekview-key', what: 'peekView derives key from the label again (drops the CLI key)',
     find: "key: cleanStr(h.key, 60) || cleanStr(String(h.label || ''), 60) || 'harness',", replace: "key: cleanStr(String(h.label || ''), 60) || 'harness'," },
   { id: 'M13', file: 'src/analytics.js', expect: 'labels-equal-registry', what: 'familyInfo ignores the registry for canonical provider keys',

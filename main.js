@@ -8,6 +8,7 @@ const path = require('path');
 const os = require('os');
 const fs = require('fs');
 const http = require('http');
+const net = require('net');
 const { spawn, spawnSync } = require('child_process');
 // electron-updater reads the `app-update.yml` electron-builder embeds in the
 // packaged app FROM package.json's build.publish config at build time. In dev
@@ -24,6 +25,7 @@ const features = require('./src/features');
 const { ensureDeps } = require('./src/gateway-deps');
 // Brand registry shipped inside the bundled CLI: where the CLI is, the registry, and the splash and error pages built from it.
 const brand = require('./src/brand');
+const startError = require('./src/start-error');
 // The desktop-started gateway's log file (opened 0600, append).
 const gatewayLog = require('./src/gateway-log');
 const peekDisk = require('./src/peek-disk');
@@ -210,6 +212,9 @@ function notifyChanged() { if (win && !win.isDestroyed()) win.webContents.send('
 // already owns.
 const PID_FILE = path.join(os.homedir(), '.cheaper', 'desktop-gateway.pid');
 const GATEWAY_LOG = path.join(os.homedir(), '.cheaper', 'desktop-gateway.log');
+// What the app itself saw while starting the gateway. The error page names its cause from these facts only (src/start-error.js);
+// the log file is never read for it.
+const startFacts = { pythonMissing: false, depsFailed: false, exitedEarly: false };
 
 function writePidFile(pid) {
   try { fs.mkdirSync(path.dirname(PID_FILE), { recursive: true }); fs.writeFileSync(PID_FILE, String(pid)); }
@@ -309,6 +314,7 @@ function startGateway() {
   spawnGatewayProcess();
 }
 function spawnGatewayProcess() {
+  startFacts.pythonMissing = false; startFacts.depsFailed = false; startFacts.exitedEarly = false;
   const dir = gatewayDir();
   const python = py();
   // Prepare deps OFF the main thread — a first-run pip download must never block the UI/IPC/tray.
@@ -317,7 +323,7 @@ function spawnGatewayProcess() {
   // install first and only then the PEP 668 override. When it finishes, spawn uvicorn.
   const pip = starting = ensureDeps({ python, requirementsFile: path.join(dir, 'requirements.txt') });
   pip.promise.then((deps) => {
-    if (deps && deps.error) console.error('[cheaper] gateway dependencies: ' + deps.error); // not fatal: uvicorn reports what is missing
+    if (deps && deps.error) { startFacts.depsFailed = true; console.error('[cheaper] gateway dependencies: ' + deps.error); } // not fatal: uvicorn reports what is missing
     if (starting !== pip) return; // superseded or cancelled by stopGateway()
     starting = null;
     // The gateway's output goes to ~/.cheaper/desktop-gateway.log (0600) instead of nowhere, so a
@@ -331,8 +337,9 @@ function spawnGatewayProcess() {
     writePidFile(gateway.pid);
     // A missing python (ENOENT) emits an async 'error'; without this listener Node
     // would rethrow it as an uncaughtException and crash the whole app.
-    gateway.on('error', () => { gateway = null; clearPidFile(); notifyChanged(); });
+    gateway.on('error', (err) => { if (err && err.code === 'ENOENT') startFacts.pythonMissing = true; gateway = null; clearPidFile(); notifyChanged(); });
     gateway.on('exit', () => {
+      startFacts.exitedEarly = true;
       gateway = null; clearPidFile(); notifyChanged();
       // The usual reason a gateway this app just started exits at once is that the CLI's login item (or a
       // hand-run `cheaper gateway start`) already holds PORT. If a Cheaper gateway answers there, it is in
@@ -432,8 +439,20 @@ function loadURLWithToken(webContents, url) {
 // here, so it stays the module constant the exact-string Set below matches. No brand colour is written in this file.
 const SPLASH_HTML = brand.splashUrl(BRAND);
 
-function errorPageHtml(msg) {
-  return brand.errorUrl(BRAND, msg);
+function errorPageHtml(msg, extra) {
+  return brand.errorUrl(BRAND, msg, extra);
+}
+
+// True when something answers on the gateway's port while no gateway of ours is running or starting: another program holds it.
+function portHeldByOther() {
+  if (gateway || starting || adoptedPid) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const sock = net.connect({ host: 'localhost', port: Number(PORT) });
+    const done = (v) => { try { sock.destroy(); } catch { /* already closed */ } resolve(v); };
+    sock.setTimeout(800, () => done(false));
+    sock.on('connect', () => done(true));
+    sock.on('error', () => done(false));
+  });
 }
 
 // Load the dashboard once the gateway answers healthy; fall back to an inline
@@ -451,7 +470,11 @@ async function loadDashboard() {
     // several seconds on a cold gateway) is already baked into the URL above via
     // the hash, so no separate executeJavaScript replay is needed here.
   } else {
-    win.loadURL(errorPageHtml('The routing gateway did not respond in time.'));
+    // One cause in plain words, from what the app saw (never from the log), a next step, and the log's place behind an info icon.
+    const facts = Object.assign({}, startFacts, { portBusy: await portHeldByOther() });
+    if (!win || win.isDestroyed()) return;
+    const why = startError.describe(facts, { home: os.homedir(), logPath: GATEWAY_LOG });
+    win.loadURL(errorPageHtml(why.sentence, { next: why.next, logPath: why.logPath }));
   }
 }
 
