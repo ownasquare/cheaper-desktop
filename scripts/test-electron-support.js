@@ -54,8 +54,9 @@ t('a pre-release, a major newer than the saved schedule, an old major and garbag
 });
 
 t('a schedule copy that is too old, empty or damaged makes the gate fail closed', () => {
-  assert.strictEqual(C.evaluate('45.8.2', schedule, '2027-04-01').ok, false);
-  assert.ok(/days old/.test(C.evaluate('45.8.2', schedule, '2027-04-01').reasons.join(' ')));
+  assert.strictEqual(C.evaluate('45.8.2', schedule, '2027-04-01').ok, true, 'positive control: 96 days old is still inside the 100-day limit');
+  assert.strictEqual(C.evaluate('45.8.2', schedule, '2027-04-10').ok, false);
+  assert.ok(/105 days old/.test(C.evaluate('45.8.2', schedule, '2027-04-10').reasons.join(' ')));
   for (const bad of [undefined, null, {}, [], 'x', { latestStableMajor: 45 }, { fetched: TODAY }, { fetched: TODAY, latestStableMajor: 46, majors: schedule.majors },
     { fetched: 'soon', latestStableMajor: 45, majors: schedule.majors }]) assert.strictEqual(C.evaluate('45.8.2', bad, TODAY).ok, false, JSON.stringify(bad));
   assert.strictEqual(C.evaluate('45.8.2', schedule, 'tomorrow').ok, false);
