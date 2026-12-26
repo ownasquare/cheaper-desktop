@@ -692,8 +692,12 @@ async function savePdfReport() {
     shell.showItemInFolder(filePath);
     return { ok: true, path: filePath };
   } catch (e) {
-    dialog.showMessageBox({ type: 'error', message: 'Could not save the report', detail: String(e && e.message || e) });
-    return { ok: false, reason: String(e && e.message || e) };
+    // Spec 009 FR-090: no dialog (and no value handed to the window) carries the text of an exception.
+    dialog.showMessageBox({
+      type: 'error', message: 'Could not save the report',
+      detail: 'Choose another folder and try again. If the gateway is stopped, start it first.',
+    });
+    return { ok: false, reason: 'save-failed' };
   } finally {
     if (w && !w.isDestroyed()) w.destroy();
   }

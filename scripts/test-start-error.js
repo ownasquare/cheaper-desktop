@@ -118,6 +118,43 @@ t('wiring: main.js gathers the facts from its own events, asks start-error, and 
   assert.ok(/cheaper-retry/.test(main), 'positive control: main.js handles the Retry scheme');
 });
 
+// Run the real savePdfReport text from main.js with stand-ins for Electron; an exception is planted in the load step.
+async function runSavePdf(planted) {
+  const main = read('main.js');
+  const from = main.indexOf('async function savePdfReport() {');
+  const to = main.indexOf('async function doInstall()');
+  assert.ok(from > 0 && to > from, 'positive control: savePdfReport was found in main.js');
+  const boxes = [];
+  const dialog = {
+    showMessageBox: (o) => { boxes.push(o); },
+    showSaveDialog: async () => ({ canceled: false, filePath: '/tmp/x.pdf' }),
+  };
+  class BrowserWindow {
+    constructor() { this.webContents = { once() {}, printToPDF: async () => Buffer.from('') }; }
+    isDestroyed() { return false; }
+    destroy() {}
+  }
+  const stubs = {
+    isGatewayUp: () => true, dialog, BrowserWindow, fs: { writeFileSync() {} }, shell: { showItemInFolder() {} },
+    tokenUrl: (p) => p, loadURLWithToken: () => { throw new Error(planted); },
+  };
+  const fn = new Function(...Object.keys(stubs), main.slice(from, to) + '\nreturn savePdfReport;')(...Object.values(stubs));
+  const result = await fn();
+  return { boxes, result };
+}
+
+t('the save-report dialog never shows the text of an exception, and says the FR-090 sentence', async () => {
+  const planted = 'ECONNREFUSED 127.0.0.1:8787 at /Users/alice/secret.js:12 token=abc123';
+  const { boxes, result } = await runSavePdf(planted);
+  assert.ok(boxes.length >= 1, 'a dialog was shown');
+  const all = JSON.stringify(boxes) + JSON.stringify(result);
+  for (const bad of ['ECONNREFUSED', '127.0.0.1', 'alice', 'secret.js', 'token=', 'abc123']) assert.ok(!all.includes(bad), 'nothing of the exception: ' + bad);
+  const box = boxes[boxes.length - 1];
+  assert.strictEqual(box.message, 'Could not save the report');
+  assert.strictEqual(box.detail, 'Choose another folder and try again. If the gateway is stopped, start it first.');
+  assert.strictEqual(result.ok, false);
+});
+
 Promise.all(pending).then(() => {
   console.log(failed ? failed + ' failed' : 'all start-error tests passed');
   process.exit(failed ? 1 : 0);

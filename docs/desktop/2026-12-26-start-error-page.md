@@ -43,6 +43,18 @@ is still not a trusted navigation target. Account, billing, prices and `upgradeA
   the last row; hostile log-like fields never reach the output; paths with `~`; the page markup; the wiring in `main.js`.
 * `scripts/test-brand.js`: `error-page`, `fallback-exact` (the pinned digest), `main-brand-colour`, mutations M11 and M16.
 
+## The save-report dialog (spec 009 T067, FR-090)
+
+* `main.js` `savePdfReport`: when saving the PDF fails, the dialog "Could not save the report" now says "Choose another folder and try
+  again. If the gateway is stopped, start it first." It used to print the text of the exception. The value handed back to the window is
+  the fixed code `save-failed` instead of that text.
+* Why: an exception can hold a path with a user name, a port or a token, and the reader cannot act on it. Same rule as the error page.
+* Test: `scripts/test-start-error.js` runs the real `savePdfReport` text from `main.js` with stand-ins for Electron and a planted
+  exception; the planted text is in no dialog and not in the result, and the FR-090 sentence is.
+* Affects: the tray item and the `cheaper:save-pdf` bridge call; the "Start the gateway first" and cancel paths are untouched.
+* Not verified: not seen in a real dialog (Electron is not run here); whether any dashboard code showed the old `reason` text was not
+  searched in cheaper-app.
+
 ## Not verified
 
 The page was not looked at in a real window (Electron is not run on this Mac). The port probe and the `ENOENT` branch run only inside
