@@ -29,6 +29,7 @@ const startError = require('./src/start-error');
 // The desktop-started gateway's log file (opened 0600, append).
 const gatewayLog = require('./src/gateway-log');
 const peekDisk = require('./src/peek-disk');
+const { fetchFigure, windowSize } = require('./src/tray-savings');
 // A Cheaper gateway this app did not start (the CLI's login item) is adopted, not raced (readiness gap G25).
 const { createExternalGateway } = require('./src/gateway-external');
 // The peek scan runs in its own process, one at a time, with a deadline (readiness gap G36).
@@ -503,7 +504,8 @@ function showWindow(reason = 'silent') {
     win.show(); win.focus(); return;
   }
   win = new BrowserWindow({
-    width: 940, height: 760, resizable: true, title: 'Cheaper',
+    ...windowSize(require('electron').screen?.getPrimaryDisplay().workAreaSize),
+    resizable: true, title: 'Cheaper',
     webPreferences: { contextIsolation: true, preload: path.join(__dirname, 'preload.js') },
   });
   // External links in the dashboard (GitHub, Sponsor, the /love page) must open in
@@ -595,6 +597,17 @@ function updateMenuItem() {
   }
 }
 
+let savings = { title: '$—', detail: 'Reading savings…' };
+async function refreshFigure() {
+  if (!tray) return;
+  const next = await fetchFigure(PORT);
+  const changed = next.title !== savings.title || next.detail !== savings.detail;
+  savings = next;
+  if (tray.setTitle) tray.setTitle(savings.title); // macOS only; other systems get the tooltip
+  tray.setToolTip('Cheaper — ' + savings.detail);
+  if (changed) refreshMenu();
+}
+
 function refreshMenu() {
   if (!tray) return;
   const up = isGatewayUp();
@@ -602,6 +615,7 @@ function refreshMenu() {
   const updateItem = updateMenuItem();
   const accountItems = account ? account.trayItems() : []; // [] unless the account layer is active
   tray.setContextMenu(Menu.buildFromTemplate([
+    { label: savings.detail, enabled: false },
     { label: up ? (ext ? 'Gateway: running (started outside this app)' : 'Gateway: running') : 'Gateway: stopped', enabled: false },
     { type: 'separator' },
     { label: 'Open Cheaper…', click: () => showWindow('user') },
@@ -909,6 +923,8 @@ app.whenReady().then(() => {
   if (account) account.start(); // signed in only: one GET /api/v1/me; a signed-out or skipped install makes no account request
   refreshPeek();
   setInterval(refreshPeek, 180000);
+  refreshFigure();
+  setInterval(refreshFigure, 30000);
   initAutoUpdater();
   if (process.platform === 'darwin' && app.dock) app.dock.hide();
 });
