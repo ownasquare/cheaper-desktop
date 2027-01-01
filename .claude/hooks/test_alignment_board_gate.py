@@ -31,7 +31,9 @@ class GateTests(unittest.TestCase):
                         ALIGNMENT_BOARD_REPO=BOARD_REPO)
 
     def run_hook(self, mode, payload):
-        payload.setdefault("session_id", "sess-1")
+        # A camelCase-only sessionId must not be overwritten by a default session_id.
+        if "session_id" not in payload and "sessionId" not in payload:
+            payload["session_id"] = "sess-1"
         payload.setdefault("cwd", HERE)
         return subprocess.run([sys.executable, SCRIPT, mode], input=json.dumps(payload),
                               capture_output=True, text=True, env=self.env)
@@ -80,6 +82,41 @@ class GateTests(unittest.TestCase):
         r = self.run_hook("post", {"tool_name": "Read", "tool_input": {"file_path": "/tmp/other.md"}})
         self.assertEqual(r.returncode, 0)
         self.assertFalse(os.path.exists(os.path.join(self.state, "sess-1.sha")))
+
+    def test_grok_read_file_on_pre_records_and_unlocks_that_session(self):
+        self.assertTrue(live_sha(), "board must exist on origin/dev of the board repo")
+        board = os.path.join(BOARD_REPO, BOARD)
+        recorded = self.run_hook("pre", {
+            "sessionId": "grok-1", "toolName": "read_file",
+            "toolInput": {"target_file": board}})
+        self.assertEqual(recorded.returncode, 0, recorded.stderr)
+        with open(os.path.join(self.state, "grok-1.sha")) as fh:
+            self.assertEqual(fh.read().strip(), live_sha())
+        ok = self.run_hook("pre", {
+            "sessionId": "grok-1", "toolName": "search_replace",
+            "toolInput": {"file_path": "x"}})
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        other = self.run_hook("pre", {
+            "sessionId": "grok-2", "toolName": "search_replace",
+            "toolInput": {"file_path": "x"}})
+        self.assertEqual(other.returncode, 2, other.stderr)
+
+    def test_grok_search_replace_blocked_before_read(self):
+        r = self.run_hook("pre", {
+            "sessionId": "grok-blocked", "toolName": "search_replace",
+            "toolInput": {"file_path": "x"}})
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("has not read the board", r.stderr)
+
+    def test_grok_read_only_git_allowed_and_commit_blocked(self):
+        ok = self.run_hook("pre", {
+            "sessionId": "grok-git", "toolName": "run_terminal_command",
+            "toolInput": {"command": "git status -sb"}})
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        blocked = self.run_hook("pre", {
+            "sessionId": "grok-git", "toolName": "run_terminal_cmd",
+            "toolInput": {"command": "git commit -m x"}})
+        self.assertEqual(blocked.returncode, 2, blocked.stderr)
 
 
 if __name__ == "__main__":
